@@ -23,7 +23,8 @@ abi_fixture = "crates/ffi/tests/c/abi.c"
 
 [distribution.macos]
 commands = [
-  ["xcrun", "swift", "--version"],
+  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
+  ["cargo", "fetch", "--locked"],
   ["make", "check-distribution"],
 ]
 

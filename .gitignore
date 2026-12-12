@@ -2,6 +2,7 @@
 /target/
 /.build/
 /.native-build/
+/Artifacts/
 /.swiftpm/
 /build/
 /crates/ffi/include/system_permissions.h

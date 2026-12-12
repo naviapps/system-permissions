@@ -6,6 +6,8 @@ Use Git on main and GitHub-hosted CI without private dependency credentials. Pre
 
 Package.swift, Cargo.toml, sdk-tooling.toml, the Rust C ABI and native provenance
 own package and build contracts. Keep bindings, tests and README aligned.
+Use `mise exec -- make prepare-native` to generate the local macOS framework
+before direct SwiftPM builds. Contributor and distribution checks prepare it.
 
 Use injected effects for permission requests and Settings navigation. Limit live
 checks to nonprompting observations in owned isolated fixtures and preserve grants.

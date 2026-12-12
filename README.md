@@ -8,14 +8,14 @@ Start with [Swift](#swift), [Rust and C](#rust-and-c) or
 
 ## Layout
 
-| Path                                            | Contents                                                |
-| ----------------------------------------------- | ------------------------------------------------------- |
-| `crates/`                                       | Rust implementation and C ABI definitions               |
-| `crates/ffi/tests/c/`                           | C ABI tests                                             |
-| `Sources/`, `Tests/`                            | Swift bindings and tests                                |
-| `Artifacts/`, `ThirdParty/`, `sdk-tooling.toml` | Native packages, upstream notices and artifact settings |
-| `fixtures/consumers/`                           | Independent package consumers                           |
-| `distribution/`                                 | Native acceptance drivers                               |
+| Path                                            | Contents                                                 |
+| ----------------------------------------------- | -------------------------------------------------------- |
+| `crates/`                                       | Rust implementation and C ABI definitions                |
+| `crates/ffi/tests/c/`                           | C ABI tests                                              |
+| `Sources/`, `Tests/`                            | Swift bindings and tests                                 |
+| `Artifacts/`, `ThirdParty/`, `sdk-tooling.toml` | Generated framework, upstream notices and build settings |
+| `fixtures/consumers/`                           | Independent package consumers                            |
+| `distribution/`                                 | Native acceptance drivers                                |
 
 ## Responsibility
 
@@ -119,14 +119,21 @@ must translate it only when its original meaning is known. `CarPlay`,
 
 ## Swift
 
-Use Swift 6.3 or later on macOS 26 or later. Add the repository at a completed full
-commit revision and select `SystemPermissions`, `SystemPermissionsMacOS`, or both.
-`Package.swift` ships the source-bound universal `CSystemPermissions.xcframework`;
-consumers do not need Rust.
+On macOS 26 or later, use Xcode with Swift 6.3 or later and mise 2026.10.15 or
+later. Check out the published SDK revision in a `system-permissions` directory.
+Review `mise.toml` and prepare the universal `CSystemPermissions.xcframework`
+from that checkout:
 
-A normal host package can select both public products with the following manifest.
-Replace `FULL_COMMIT_REVISION` with an accepted full 40-character commit revision;
-it is a placeholder, not a published version or a usable pin.
+```sh
+mise trust mise.toml
+mise install
+mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
+mise exec -- cargo fetch --locked
+mise exec -- make prepare-native
+```
+
+In a sibling `PermissionHost` directory, create `Package.swift` and select
+`SystemPermissions`, `SystemPermissionsMacOS` or both:
 
 ```swift
 // swift-tools-version: 6.3
@@ -136,9 +143,7 @@ let package = Package(
   name: "PermissionHost",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(
-      url: "https://github.com/naviapps/system-permissions.git",
-      revision: "FULL_COMMIT_REVISION"),
+    .package(path: "../system-permissions"),
   ],
   targets: [
     .executableTarget(
@@ -322,18 +327,20 @@ complete published SDK revision:
 system-permissions = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
 ```
 
-On macOS 26 or later, a C application can install `CSystemPermissions.framework`
-from the universal slice of `Artifacts/CSystemPermissions.xcframework` with its
-retained notices. Include `<CSystemPermissions/system_permissions.h>` and link
-with `-framework CSystemPermissions`, using `-F` and a runtime search path that
-select the installed framework's parent directory. The installed C client needs
-neither Rust nor an SDK source checkout.
+On macOS 26 or later, [prepare the framework](#swift) at the selected revision.
+Install `CSystemPermissions.framework` from the universal slice of
+`Artifacts/CSystemPermissions.xcframework` with its retained notices. Include
+`<CSystemPermissions/system_permissions.h>` and link with
+`-framework CSystemPermissions`, using `-F` and a runtime search path that select
+the installed framework's parent directory. The installed C client needs only
+the installed native artifact and system tools.
 
-## Historical .NET binding
+## Historical SwiftPM and .NET installation
 
-The [.NET guide at the last source revision with the binding](https://github.com/naviapps/system-permissions/blob/e8e1d6c81c2cd99f2c91d1d03dfaa0c2a0c8a4c1/bindings/dotnet/README.md)
-preserves the installation instructions, Windows integration and notification mask
-migration guidance for existing consumers.
+Existing direct Git SwiftPM consumers can use the
+[installation instructions at the last revision with the bundled framework](https://github.com/naviapps/system-permissions/blob/fcbe783b17f5da8ff4dc1b6c85328a4fed52fe7a/README.md#swift).
+The [historical .NET guide](https://github.com/naviapps/system-permissions/blob/e8e1d6c81c2cd99f2c91d1d03dfaa0c2a0c8a4c1/bindings/dotnet/README.md)
+preserves installation, Windows integration and notification mask migration guidance.
 
 ## Development and verification
 
@@ -342,43 +349,29 @@ Run the check for the part you are changing from the repository root.
 | Check                        | Command                           | Requirements                                           |
 | ---------------------------- | --------------------------------- | ------------------------------------------------------ |
 | Rust contracts and C ABI     | `cargo test --workspace --locked` | Rust from [`rust-toolchain.toml`](rust-toolchain.toml) |
-| Swift source tests           | `make test`                       | macOS 26+ and Xcode with Swift 6.3+                    |
-| Full macOS contributor check | `mise exec -- make check`         | Xcode and the pinned tools below                       |
+| Swift source tests           | `mise exec -- make test`          | macOS 26+ and pinned [developer tools](#swift)         |
+| Full macOS contributor check | `mise exec -- make check`         | macOS 26+ and pinned [developer tools](#swift)         |
 
-The Swift check uses the tracked XCFramework. The full check uses mise 2026.10.15
-or later. Review [`mise.toml`](mise.toml) before trusting it. It selects the pinned
-developer tools. [`sdk-tooling.toml`](sdk-tooling.toml) pins the shared CLI and
-declares the native artifact and distribution inputs.
+The [macOS setup](#swift) installs the pinned tools and fetches locked dependencies.
+`make check` prepares the local framework, then runs lint, offline Rust tests and
+Clippy, Swift tests with synthetic effects, the standalone Swift consumer and
+the native C fixture. Run `mise exec -- make lint` or `mise exec -- make format`
+for source maintenance.
 
-```sh
-mise trust mise.toml
-mise install
-mise exec -- cargo fetch --locked --target host-tuple
-mise exec -- make check
-```
-
-The fetch prepares the host's Cargo cache. `make check` runs lint, offline Rust
-tests and Clippy, Swift tests with synthetic effects, the standalone Swift
-consumer and the native C fixture. Use `mise exec -- make lint` or
-`mise exec -- make format` for source maintenance.
-
-Rebuild native artifacts after Rust, cbindgen, build settings or upstream notices change.
-First install both targets with
-`mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin`
-and prepare all target dependencies with `mise exec -- cargo fetch --locked`.
-The `[native]` settings in [`sdk-tooling.toml`](sdk-tooling.toml) drive
-`mise exec -- make native`. The XCFramework bundles the ignored header from
-`crates/ffi/include/`, the module map from `crates/ffi/`, and the original notices
-in `Resources/ThirdPartyNotices.txt`.
-The tracked `Artifacts/native-build.json` records its build inputs. Original notice
-files and Rust runtime provenance stay in `ThirdParty/`.
-Use `mise exec -- make generate-header` to prepare local declarations or
-`mise exec -- make check-header` to compare fresh declarations with the bundle.
+`make native` aliases `make prepare-native`, which generates or reuses the
+verified framework and receipt under `Artifacts/`. [`sdk-tooling.toml`](sdk-tooling.toml)
+pins SDK Tooling and declares its artifact and distribution inputs. The
+XCFramework bundles the generated header from `crates/ffi/include/`, the module
+map from `crates/ffi/` and original notices in `Resources/ThirdPartyNotices.txt`.
+Original notice files and Rust runtime provenance stay in `ThirdParty/`.
+Use `make generate-header` to prepare local declarations, `make check-header`
+to compare them with the bundle or `make native-verify` to verify the framework
+and receipt.
 
 ### Distribution verification
 
 Run `mise exec -- make check-distribution` from a clean, committed SDK checkout.
-This verifies the tracked framework, runs the C ABI fixture and distribution
+This prepares and verifies the framework, runs the C ABI fixture and distribution
 driver tests, and runs the independent installed Rust and C clients. The hosted
 macOS job uses the same check. Use `make test-c` for the native C fixture alone.
 
@@ -428,9 +421,9 @@ injected success and API-failure results through `SystemPermissionsStore`.
 Invalid options and an invalid Automation target must fail before provider
 dispatch. Every checker uses injected effects, so the fixture runs without live
 permission queries, access requests or Settings operations.
-The consumer check isolates SwiftPM configuration, caches and build output,
-excludes Rust and developer tools, and uses the tracked framework without rebuilding
-it. Run `mise run sdk-tooling -- swift-consumer --distribution` for the full dependency graph
+The consumer check isolates SwiftPM configuration, caches and build output. Its
+disposable SDK uses the prepared framework. Run
+`mise run sdk-tooling -- swift-consumer --distribution` for the full dependency graph
 check. `--git-config` and `--mirror-config` select explicit dependency settings
 for that mode.
 
@@ -455,8 +448,9 @@ mise run sdk-tooling -- rust-c-consumers \
 
 Default Swift tests use injected providers for requests and Settings opening. Live
 smoke tests only query nonprompting status. GitHub Actions runs the same strict
-Swift tests and standalone Swift consumer on macOS 26 and 27. The public Windows
-x64 source job runs Rust tests. The SDK Tooling distribution jobs verify native
+Swift tests and standalone Swift consumer on macOS 26 and 27 after preparing the
+framework from source. The public Windows x64 source job runs Rust tests. The
+SDK Tooling distribution jobs verify native
 artifacts and independent consumers. Use injected effects for requests and
 Settings navigation. Run live status checks and Windows ARM64 emulation in an
 owned isolated worker.
