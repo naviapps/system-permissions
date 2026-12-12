@@ -1,9 +1,8 @@
 //! C ownership and synchronization boundary; native effects never run under this mutex.
 use permissions_core::{
-    Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, Options, Request, ScopedAdmission, Store,
-    StoreRequest, WorkKind, decode, parse_store,
+    Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, Request, Store, StoreRequest, decode,
+    parse_store,
 };
-use serde::{Deserialize, Serialize};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
@@ -40,49 +39,6 @@ impl SystemPermissionsStore {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Store>, Error> {
         self.state.lock().map_err(|_| Error::StorePoisoned)
     }
-
-    fn dispatch(&self, input: &[u8]) -> Result<serde_json::Value, Error> {
-        match parse_store(input) {
-            Ok(request) => self.lock()?.dispatch(request),
-            Err(Error::InvalidJson) => self.dispatch_extension(decode(input)?),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn dispatch_extension(&self, request: StoreExtension) -> Result<serde_json::Value, Error> {
-        let StoreExtension::AdmitScopedPermission {
-            permission,
-            options,
-            kind,
-            cancelled,
-        } = request;
-        let mut store = self.lock()?;
-        let (admission, permission) =
-            store.admit_scoped_with_permission(&permission, &options, kind, cancelled)?;
-        Ok(serde_json::json!(ScopedPermission {
-            admission,
-            permission,
-        }))
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
-enum StoreExtension {
-    AdmitScopedPermission {
-        permission: Descriptor,
-        options: Options,
-        kind: WorkKind,
-        cancelled: bool,
-    },
-}
-
-#[derive(Serialize)]
-struct ScopedPermission<'a> {
-    #[serde(flatten)]
-    admission: ScopedAdmission,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    permission: Option<&'a Descriptor>,
 }
 
 #[cfg(test)]
@@ -297,6 +253,9 @@ pub unsafe extern "C" fn system_permissions_store_free(store: *mut SystemPermiss
 /// - `finish {token:uint64}` returns `{finished:bool}`.
 /// - `apply {updates:[{permission,token,result}],cancelled:bool}` returns
 ///   `{changed,accepted}`.
+/// - `applyChanges` takes an `apply` batch and returns changed results as
+///   `[{index,result}]`, using zero-based positions in the tracking order.
+///   Cancelled or unchanged batches return an empty array.
 /// - `snapshot` returns `{values:[{permission,result}]}`.
 ///
 /// Inconsistent metadata or duplicate update identities fail atomically.
@@ -333,7 +292,8 @@ pub unsafe extern "C" fn system_permissions_store_call(
     contained(|| {
         // Only the mutex grants access to mutable state.
         let store = unsafe { SystemPermissionsStore::borrow(store)? };
-        store.dispatch(unsafe { input(data, len)? })
+        let request = parse_store(unsafe { input(data, len)? })?;
+        store.lock()?.dispatch(request)
     })
 }
 

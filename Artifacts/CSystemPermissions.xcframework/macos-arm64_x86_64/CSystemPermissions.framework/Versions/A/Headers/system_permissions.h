@@ -133,6 +133,9 @@ void system_permissions_store_free(struct SystemPermissionsStore *store);
 // - `finish {token:uint64}` returns `{finished:bool}`.
 // - `apply {updates:[{permission,token,result}],cancelled:bool}` returns
 //   `{changed,accepted}`.
+// - `applyChanges` takes an `apply` batch and returns changed results as
+//   `[{index,result}]`, using zero-based positions in the tracking order.
+//   Cancelled or unchanged batches return an empty array.
 // - `snapshot` returns `{values:[{permission,result}]}`.
 //
 // Inconsistent metadata or duplicate update identities fail atomically.

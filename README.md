@@ -261,9 +261,9 @@ calls serialize state access and do not call host code while holding a lock.
 Freeing a store requires exclusive ownership and no concurrent callers.
 
 `system_permissions_store_apply_snapshot` accepts the same `apply` request and
-returns the snapshot from the same store transaction. Swift retains its tracked
-types and requests ordered results only when they change. .NET uses the full
-snapshot as the result of a batch refresh.
+returns the snapshot from the same store transaction. .NET uses the full snapshot
+as the result of a batch refresh. Swift retains a fixed tracking order and uses
+`applyChanges` to receive only the positions and results that changed.
 
 Rust coordinates stored-scope refreshes and explicit requests through `admit` and
 `finish`. `admitScoped` also validates options before reservation and identifies

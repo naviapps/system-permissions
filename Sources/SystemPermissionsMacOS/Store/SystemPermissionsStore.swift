@@ -171,16 +171,14 @@ public final class SystemPermissionsStore: ObservableObject {
   private func apply(
     _ updates: [(PermissionType, UInt64, PermissionOperationResult<PermissionStatus>)]
   ) throws {
-    guard !Task.isCancelled,
-      let values = try state.applyResults(updates.map { ($0.0, $0.1, $0.2.validatedForState()) })
-    else { return }
-    guard values.count == trackedTypes.count else {
-      throw PermissionContractError(code: "invalidResult", message: "Missing tracked results.")
+    guard !Task.isCancelled, !updates.isEmpty else { return }
+    let changes = try state.applyChanges(updates.map { ($0.0, $0.1, $0.2.validatedForState()) })
+    guard !changes.isEmpty else { return }
+    guard changes.allSatisfy({ trackedTypes.indices.contains($0.index) }) else {
+      throw PermissionContractError(code: "invalidResult", message: "Invalid tracked result index.")
     }
-    let updated = Dictionary(uniqueKeysWithValues: zip(trackedTypes, values))
-    guard updated != results else { return }
     objectWillChange.send()
-    results = updated
+    for change in changes { results[trackedTypes[change.index]] = change.result }
   }
 
   private static func project(_ snapshot: PermissionState.Snapshot) throws

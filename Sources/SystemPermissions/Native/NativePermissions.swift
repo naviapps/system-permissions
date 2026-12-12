@@ -91,6 +91,10 @@ package final class PermissionState {
     package let result: PermissionOperationResult<PermissionStatus>
   }
   package struct Snapshot: Decodable { package let values: [Entry] }
+  package struct ResultChange: Decodable {
+    package let index: Int
+    package let result: PermissionOperationResult<PermissionStatus>
+  }
   struct Observation: Decodable {
     let result: PermissionOperationResult<PermissionStatus>
     let previousResult: PermissionOperationResult<PermissionStatus>?
@@ -148,21 +152,13 @@ package final class PermissionState {
     }
   }
 
-  package func applyResults(
+  package func applyChanges(
     _ updates: [(PermissionType, UInt64, PermissionOperationResult<PermissionStatus>)]
-  ) throws -> [PermissionOperationResult<PermissionStatus>]? {
+  ) throws -> [ResultChange] {
     let values = updates.map { type, token, result in
       Update(permission: type.descriptor, token: token, result: result)
     }
-    let data = try NativePermissions.Request(fields: [
-      "op": "apply", "updates": values, "cancelled": false,
-    ]).encode()
-    return try data.withUnsafeBytes { bytes in
-      try NativePermissions.decode(
-        system_permissions_store_apply_snapshot(
-          owner, bytes.bindMemory(to: UInt8.self).baseAddress, data.count, true),
-        as: [PermissionOperationResult<PermissionStatus>]?.self)
-    }
+    return try call(["op": "applyChanges", "updates": values, "cancelled": false])
   }
 
   func recordObservation(

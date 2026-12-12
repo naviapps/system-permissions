@@ -25,16 +25,17 @@ final class PermissionStateAdmissionTests: XCTestCase {
     XCTAssertEqual(try [String](from: deferred.decoder), [key])
   }
 
-  func testScopedAdmissionBridgesTokenCommitAndSnapshot() throws {
-    let (state, initial) = try PermissionState.tracking([.camera])
-    XCTAssertEqual(initial.values.first?.result, .supported(.unknown))
+  func testScopedAdmissionReturnsOnlyChangedTrackingPositions() throws {
+    let (state, initial) = try PermissionState.tracking([.microphone, .camera])
+    XCTAssertEqual(initial.values.map(\.result), [.supported(.unknown), .supported(.unknown)])
     let admission = try state.admitScoped(.camera, options: .none, kind: .refresh, cancelled: false)
     XCTAssertEqual(admission.kind, .stored)
     let token = try XCTUnwrap(admission.token)
-    let results = try XCTUnwrap(state.applyResults([(.camera, token, .supported(.limited))]))
-    XCTAssertEqual(results, [.supported(.limited)])
-    XCTAssertNil(try state.applyResults([(.camera, token, .supported(.limited))]))
+    let changes = try state.applyChanges([(.camera, token, .supported(.limited))])
+    XCTAssertEqual(changes.map(\.index), [1])
+    XCTAssertEqual(changes.map(\.result), [.supported(.limited)])
+    XCTAssertTrue(try state.applyChanges([(.camera, token, .supported(.limited))]).isEmpty)
     XCTAssertEqual(try state.finish([token]), 1)
-    XCTAssertNil(try state.applyResults([(.camera, token, .supported(.denied))]))
+    XCTAssertTrue(try state.applyChanges([(.camera, token, .supported(.denied))]).isEmpty)
   }
 }

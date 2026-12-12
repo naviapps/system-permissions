@@ -436,6 +436,23 @@ impl Store {
     /// Validate the entire batch (including stale/cancelled entries) before committing.
     /// Cancellation never restores an older token superseded by begin or admit.
     pub fn apply(&mut self, updates: &[Update], cancelled: bool) -> Result<ApplyOutcome, Error> {
+        self.apply_with(updates, cancelled, |_, _| {})
+    }
+
+    fn apply_changes(&mut self, updates: &[Update], cancelled: bool) -> Result<Value, Error> {
+        let mut changes = Vec::new();
+        self.apply_with(updates, cancelled, |index, result| {
+            changes.push(json!({"index": index, "result": result}));
+        })?;
+        Ok(Value::Array(changes))
+    }
+
+    fn apply_with(
+        &mut self,
+        updates: &[Update],
+        cancelled: bool,
+        mut changed_result: impl FnMut(usize, &PermissionResult),
+    ) -> Result<ApplyOutcome, Error> {
         if updates.len() > MAX_PERMISSIONS {
             return Err(Error::LimitExceeded);
         }
@@ -474,6 +491,7 @@ impl Store {
             if *stored != *result {
                 stored.clone_from(result);
                 changed = true;
+                changed_result(index, result);
             }
         }
         Ok(ApplyOutcome { changed, accepted })
@@ -536,11 +554,35 @@ impl Store {
             } => {
                 json!(self.admit_scoped(&permission, &options, kind, cancelled)?)
             }
+            StoreRequest::AdmitScopedPermission {
+                permission,
+                options,
+                kind,
+                cancelled,
+            } => {
+                #[derive(Serialize)]
+                struct AdmissionWithPermission<'a> {
+                    #[serde(flatten)]
+                    admission: ScopedAdmission,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    permission: Option<&'a Descriptor>,
+                }
+
+                let (admission, permission) =
+                    self.admit_scoped_with_permission(&permission, &options, kind, cancelled)?;
+                json!(AdmissionWithPermission {
+                    admission,
+                    permission,
+                })
+            }
             StoreRequest::AdmitAllRefreshes {} => Value::Array(self.admit_refreshes(
                 |permission, token| json!({"permission": permission, "token": token}),
             )?),
             StoreRequest::Finish { token } => json!({"finished": self.finish(token)?}),
             StoreRequest::Apply { updates, cancelled } => json!(self.apply(&updates, cancelled)?),
+            StoreRequest::ApplyChanges { updates, cancelled } => {
+                self.apply_changes(&updates, cancelled)?
+            }
             StoreRequest::Snapshot {} => self.snapshot_value(),
         })
     }

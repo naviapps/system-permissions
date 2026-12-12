@@ -93,11 +93,21 @@ pub enum StoreRequest {
         kind: WorkKind,
         cancelled: bool,
     },
+    AdmitScopedPermission {
+        permission: Descriptor,
+        options: Options,
+        kind: WorkKind,
+        cancelled: bool,
+    },
     AdmitAllRefreshes {},
     Finish {
         token: u64,
     },
     Apply {
+        updates: Vec<Update>,
+        cancelled: bool,
+    },
+    ApplyChanges {
         updates: Vec<Update>,
         cancelled: bool,
     },
