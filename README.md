@@ -329,10 +329,11 @@ Run the check for the part you are changing from the repository root.
 | Swift source tests           | `make test`                       | macOS 26+ and Xcode with Swift 6.3+                    |
 | Full macOS contributor check | `mise exec -- make check`         | Xcode and the pinned tools below                       |
 
-The Swift check uses the tracked XCFramework. For the full check, review
-[`mise.toml`](mise.toml) before trusting it. It pins the shared
-[SDK Tooling](https://github.com/naviapps/sdk-tooling) task and developer tools,
-including the .NET version from [`global.json`](global.json).
+The Swift check uses the tracked XCFramework. The full check uses mise 2026.10.15
+or later. Review [`mise.toml`](mise.toml) before trusting it. It selects the
+developer tools, including the .NET version from [`global.json`](global.json).
+[`sdk-tooling.toml`](sdk-tooling.toml) pins the shared SDK Tooling CLI and declares
+the core NuGet package inputs.
 
 ```sh
 mise trust mise.toml

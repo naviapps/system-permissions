@@ -11,17 +11,24 @@ from sdk_tooling.adapters import load
 from sdk_tooling.artifacts import file_sha256
 from sdk_tooling.c_headers import prepare_generated
 from sdk_tooling.check_options import macos_dotnet_rid, select_dotnet_host
-from sdk_tooling.distribution import ordinary_file
+from sdk_tooling.distribution import load_plan, ordinary_file
 from sdk_tooling.dotnet import subprocess_environment
 from sdk_tooling.manifest import read_section
 from sdk_tooling.native_plan import ffi_product, sdk_relative_path
-from sdk_tooling.nuget import native_package_files, native_package_project
+from sdk_tooling.nuget import retained_notice_files
 from sdk_tooling.workspaces import temporary_workspace
 from sdk_tooling.xcframework import xcframework
 
 ROOT = Path(__file__).resolve().parents[1]
 DOTNET = ROOT / "bindings/dotnet"
-PACKAGE, CORE_PROJECT = native_package_project(ROOT, read_section(ROOT, "checks")["nuget"])
+PACKAGE_SETTINGS = load_plan(ROOT)["nuget"]
+PACKAGE = PACKAGE_SETTINGS["package_id"]
+CORE_PROJECT = ordinary_file(ROOT, PACKAGE_SETTINGS["project"])
+NUGET_CONFIG = ordinary_file(ROOT, PACKAGE_SETTINGS["nuget_config"])
+PACKAGE_DOCUMENTS = {
+    "LICENSE": ordinary_file(ROOT, PACKAGE_SETTINGS["license"]),
+    "README.md": ordinary_file(ROOT, PACKAGE_SETTINGS["readme"]),
+}
 WINDOWS_ADAPTER = PACKAGE + ".Windows"
 MACOS_C_TARGETS = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 
@@ -44,7 +51,7 @@ def run_managed(dotnet, env, properties, *, verify_style=False):
         cwd=ROOT,
         env=env,
         properties=properties,
-        nuget_config=DOTNET / "NuGet.Config" if verify_style else None,
+        nuget_config=NUGET_CONFIG if verify_style else None,
         verify_style=verify_style,
     )
 
@@ -88,7 +95,6 @@ def pack_and_consume(dotnet, library, rid, env, output, *, version, expected_nat
             raise ValueError("Native library changed during binding acceptance")
     packages = output / "packages"
     managed = load("dotnet")
-    config = DOTNET / "NuGet.Config"
     core_properties = {
         "Version": version,
         "SystemPermissionsRuntimeIdentifier": rid,
@@ -113,13 +119,15 @@ def pack_and_consume(dotnet, library, rid, env, output, *, version, expected_nat
         cwd=ROOT,
         env=env,
         properties={"Version": version, "SystemPermissionsPackAdapter": "true"},
-        nuget_config=config,
+        nuget_config=NUGET_CONFIG,
         sources=(packages,),
     )
     core, adapter = (packages / f"{name}.{version}.nupkg" for name in (PACKAGE, WINDOWS_ADAPTER))
     audit = load("nuget").audit_package
     runtime_member = f"runtimes/{rid}/native/{staged.name}"
-    files = native_package_files(ROOT)
+    files = PACKAGE_DOCUMENTS | retained_notice_files(
+        ROOT / "ThirdParty", PACKAGE_SETTINGS.get("notice_prefix", "licenses")
+    )
     hashes = {
         core.name: audit(
             core,
@@ -130,7 +138,7 @@ def pack_and_consume(dotnet, library, rid, env, output, *, version, expected_nat
         ),
         adapter.name: audit(
             adapter,
-            expected_files={name: files[name] for name in ("LICENSE", "README.md")},
+            expected_files=PACKAGE_DOCUMENTS,
             runtime_files={},
             expected_dependencies=[(PACKAGE, f"[{version}]")],
         ),

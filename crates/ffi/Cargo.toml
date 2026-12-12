@@ -11,6 +11,9 @@ rust-version.workspace = true
 generated = true
 module = "CSystemPermissions"
 
+[package.metadata.xcframework]
+bundle-identifier = "com.naviapps.native.CSystemPermissions"
+
 [lib]
 name = "system_permissions"
 crate-type = ["cdylib"]

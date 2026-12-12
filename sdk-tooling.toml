@@ -1,3 +1,6 @@
+[tooling]
+revision = "2ee88226c0722f56e5b2fa8cfcef510b4ae0fb83"
+
 [[native.artifacts]]
 id = "sdk"
 symbol_prefix = "system_permissions_"
@@ -44,4 +47,8 @@ commands = [
 ]
 
 [distribution.nuget]
-native = true
+package_id = "NaviApps.SystemPermissions"
+project = "bindings/dotnet/src/NaviApps.SystemPermissions/NaviApps.SystemPermissions.csproj"
+nuget_config = "bindings/dotnet/NuGet.Config"
+readme = "bindings/dotnet/README.md"
+license = "LICENSE"
