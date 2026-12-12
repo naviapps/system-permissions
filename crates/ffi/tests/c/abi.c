@@ -81,7 +81,7 @@ static void test_contract(void) {
                changed,
                "{\"op\":\"apply\",\"updates\":[{\"permission\":{\"id\":\"camera\"},\"token\":1,"
                "\"result\":{\"kind\":\"supported\",\"value\":\"granted\"}}],\"cancelled\":false}"),
-           0, "{\"accepted\":1,\"changed\":true}");
+           0, "{\"changed\":true,\"accepted\":1}");
     system_permissions_store_free(changed);
     char *after = copy_result(prior, 0);
     assert(strcmp(before, after) == 0);
@@ -107,7 +107,7 @@ static void test_contract(void) {
                first,
                "{\"op\":\"apply\",\"updates\":[{\"permission\":{\"id\":\"camera\"},\"token\":1,"
                "\"result\":{\"kind\":\"supported\",\"value\":\"granted\"}}],\"cancelled\":true}"),
-           0, "{\"accepted\":0,\"changed\":false}");
+           0, "{\"changed\":false,\"accepted\":0}");
     expect(store_call(first, "{\"op\":\"get\",\"permission\":{\"id\":\"camera\"}}"), 0,
            "{\"kind\":\"supported\",\"value\":\"unknown\"}");
     const uint64_t unfinished[] = {1, 0};
@@ -144,19 +144,19 @@ static void test_packaged_desktop(const wchar_t *expected) {
     expect(call("{\"op\":\"windowsRequest\",\"permission\":{\"id\":\"camera\"},\"options\":{"
                 "\"kind\":\"none\"}}"),
            0,
-           "{\"result\":{\"capability\":{\"requiresRelaunch\":false,\"supportsRequest\":false,"
-           "\"supportsStatusCheck\":true,\"systemSettingsUrl\":\"ms-settings:privacy-webcam\"},"
-           "\"kind\":\"unsupported\"}}");
+           "{\"result\":{\"kind\":\"unsupported\",\"capability\":{\"supportsStatusCheck\":true,"
+           "\"supportsRequest\":false,\"systemSettingsUrl\":\"ms-settings:privacy-webcam\","
+           "\"requiresRelaunch\":false}}}");
     expect(call("{\"op\":\"admitSettings\",\"platform\":\"windows\",\"permission\":{\"id\":"
                 "\"camera\"}}"),
            0,
-           "{\"capability\":{\"requiresRelaunch\":false,\"supportsRequest\":false,"
-           "\"supportsStatusCheck\":true,\"systemSettingsUrl\":\"ms-settings:privacy-webcam\"}}");
+           "{\"capability\":{\"supportsStatusCheck\":true,\"supportsRequest\":false,"
+           "\"systemSettingsUrl\":\"ms-settings:privacy-webcam\",\"requiresRelaunch\":false}}");
 
     SystemPermissionsResult *status = call("{\"op\":\"windowsStatus\",\"permission\":{\"id\":"
                                            "\"camera\"},\"options\":{\"kind\":\"none\"}}");
     char *result = copy_result(status, 0);
-    assert(strcmp(result, "{\"error\":\"apiUnavailable\",\"kind\":\"failed\"}") == 0 ||
+    assert(strcmp(result, "{\"kind\":\"failed\",\"error\":\"apiUnavailable\"}") == 0 ||
            strcmp(result, "{\"kind\":\"supported\",\"value\":\"granted\"}") == 0 ||
            strcmp(result, "{\"kind\":\"supported\",\"value\":\"denied\"}") == 0 ||
            strcmp(result, "{\"kind\":\"supported\",\"value\":\"restricted\"}") == 0 ||

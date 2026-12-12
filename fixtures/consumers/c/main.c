@@ -51,8 +51,9 @@ int main(void) {
         "{\"op\":\"admitSettings\",\"platform\":\"macos\",\"permission\":{\"id\":\"camera\"},"
         "\"options\":{\"kind\":\"photos\",\"photoAccessLevel\":\"addOnly\"}}",
         0, response, sizeof response);
-    assert(strcmp(response, "{\"result\":{\"error\":\"invalidOptions\",\"kind\":\"failed\"}}") ==
-           0);
+    assert(strstr(response, "{\"result\":{") == response);
+    assert(strstr(response, "\"kind\":\"failed\"") != NULL);
+    assert(strstr(response, "\"error\":\"invalidOptions\"") != NULL);
     SystemPermissionsStore *store = system_permissions_store_new();
     assert(store != NULL);
     char tracked[256];

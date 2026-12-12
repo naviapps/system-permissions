@@ -1,9 +1,9 @@
 use crate::{
     Descriptor, Error, MAX_PERMISSIONS, Options, PermissionResult, PhotoAccessLevel, StoreRequest,
-    model::unique_usage_keys,
+    model::unique_usage_keys, wire::write_response,
 };
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -15,6 +15,23 @@ pub struct ValueEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
     pub values: Vec<ValueEntry>,
+}
+
+#[derive(Serialize)]
+struct TrackedValues<T> {
+    values: T,
+}
+
+struct Sequence<I>(I);
+
+impl<I> Serialize for Sequence<I>
+where
+    I: Iterator + Clone,
+    I::Item: Serialize,
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.clone())
+    }
 }
 
 /// A validated poll sample with the preceding result only when it changed.
@@ -359,16 +376,17 @@ impl Store {
     /// Admits refreshes in tracking order, leaving scopes with pending requests untouched.
     /// Token exhaustion leaves every scope unchanged.
     pub fn admit_all_refreshes(&mut self) -> Result<Vec<RefreshAdmission>, Error> {
-        self.admit_refreshes(|permission, token| RefreshAdmission {
-            permission: permission.clone(),
-            token,
-        })
+        Ok(self
+            .reserve_refreshes()?
+            .into_iter()
+            .map(|(index, token)| RefreshAdmission {
+                permission: self.entries[index].value.permission.clone(),
+                token,
+            })
+            .collect())
     }
 
-    fn admit_refreshes<T>(
-        &mut self,
-        mut project: impl FnMut(&Descriptor, u64) -> T,
-    ) -> Result<Vec<T>, Error> {
+    fn reserve_refreshes(&mut self) -> Result<Vec<(usize, u64)>, Error> {
         let count = self
             .entries
             .iter()
@@ -383,7 +401,7 @@ impl Store {
                 continue;
             }
             let token = self.reserve(index, Some(WorkKind::Refresh))?;
-            admissions.push(project(&self.entries[index].value.permission, token));
+            admissions.push((index, token));
         }
         Ok(admissions)
     }
@@ -439,19 +457,11 @@ impl Store {
         self.apply_with(updates, cancelled, |_, _| {})
     }
 
-    fn apply_changes(&mut self, updates: &[Update], cancelled: bool) -> Result<Value, Error> {
-        let mut changes = Vec::new();
-        self.apply_with(updates, cancelled, |index, result| {
-            changes.push(json!({"index": index, "result": result}));
-        })?;
-        Ok(Value::Array(changes))
-    }
-
-    fn apply_with(
+    fn apply_with<'a>(
         &mut self,
-        updates: &[Update],
+        updates: &'a [Update],
         cancelled: bool,
-        mut changed_result: impl FnMut(usize, &PermissionResult),
+        mut changed_result: impl FnMut(usize, &'a PermissionResult),
     ) -> Result<ApplyOutcome, Error> {
         if updates.len() > MAX_PERMISSIONS {
             return Err(Error::LimitExceeded);
@@ -503,13 +513,17 @@ impl Store {
         }
     }
 
-    fn values(&self) -> impl ExactSizeIterator<Item = &ValueEntry> {
+    fn values(&self) -> impl ExactSizeIterator<Item = &ValueEntry> + Clone {
         self.entries.iter().map(|entry| &entry.value)
     }
 
-    fn snapshot_value(&self) -> Value {
-        let values = Value::Array(self.values().map(|value| json!(value)).collect());
-        Value::Object([("values".into(), values)].into_iter().collect())
+    fn write_snapshot<S: Serializer>(&self, serializer: S) -> Result<S::Ok, Error> {
+        write_response(
+            serializer,
+            TrackedValues {
+                values: Sequence(self.values()),
+            },
+        )
     }
 
     /// Applies a batch and projects the committed state without cloning the snapshot.
@@ -520,40 +534,82 @@ impl Store {
         cancelled: bool,
         results_only_when_changed: bool,
     ) -> Result<Value, Error> {
-        let outcome = self.apply(updates, cancelled)?;
-        Ok(
-            if cancelled || (results_only_when_changed && !outcome.changed) {
-                Value::Null
-            } else if results_only_when_changed {
-                Value::Array(self.values().map(|value| json!(value.result)).collect())
-            } else {
-                self.snapshot_value()
-            },
+        self.write_applied_snapshot(
+            updates,
+            cancelled,
+            results_only_when_changed,
+            serde_json::value::Serializer,
         )
     }
 
+    /// Apply and serialize the resulting state directly from the current entries.
+    pub fn write_applied_snapshot<S: Serializer>(
+        &mut self,
+        updates: &[Update],
+        cancelled: bool,
+        results_only_when_changed: bool,
+        serializer: S,
+    ) -> Result<S::Ok, Error> {
+        let outcome = self.apply(updates, cancelled)?;
+        if cancelled || (results_only_when_changed && !outcome.changed) {
+            write_response(serializer, ())
+        } else if results_only_when_changed {
+            write_response(
+                serializer,
+                Sequence(self.values().map(|value| &value.result)),
+            )
+        } else {
+            self.write_snapshot(serializer)
+        }
+    }
+
     pub fn dispatch(&mut self, request: StoreRequest) -> Result<Value, Error> {
-        Ok(match request {
+        self.write_reply(request, serde_json::value::Serializer)
+    }
+
+    /// Dispatch and serialize the typed result without building a JSON value tree.
+    pub fn write_reply<S: Serializer>(
+        &mut self,
+        request: StoreRequest,
+        serializer: S,
+    ) -> Result<S::Ok, Error> {
+        #[derive(Serialize)]
+        struct Token {
+            token: Option<u64>,
+        }
+
+        match request {
             StoreRequest::Track { permissions } => {
                 self.replace_tracking(&permissions)?;
-                self.snapshot_value()
+                self.write_snapshot(serializer)
             }
-            StoreRequest::Get { permission } => json!(self.result(&permission)?),
+            StoreRequest::Get { permission } => {
+                write_response(serializer, self.result(&permission)?)
+            }
             StoreRequest::RecordObservation { permission, result } => {
-                json!(self.record_observation(&permission, result)?)
+                write_response(serializer, self.record_observation(&permission, result)?)
             }
-            StoreRequest::Begin { permission } => json!({"token": self.begin(&permission)?}),
-            StoreRequest::Admit { permission, kind } => {
-                json!({"token": self.admit(&permission, kind)?})
-            }
+            StoreRequest::Begin { permission } => write_response(
+                serializer,
+                Token {
+                    token: self.begin(&permission)?,
+                },
+            ),
+            StoreRequest::Admit { permission, kind } => write_response(
+                serializer,
+                Token {
+                    token: self.admit(&permission, kind)?,
+                },
+            ),
             StoreRequest::AdmitScoped {
                 permission,
                 options,
                 kind,
                 cancelled,
-            } => {
-                json!(self.admit_scoped(&permission, &options, kind, cancelled)?)
-            }
+            } => write_response(
+                serializer,
+                self.admit_scoped(&permission, &options, kind, cancelled)?,
+            ),
             StoreRequest::AdmitScopedPermission {
                 permission,
                 options,
@@ -570,21 +626,50 @@ impl Store {
 
                 let (admission, permission) =
                     self.admit_scoped_with_permission(&permission, &options, kind, cancelled)?;
-                json!(AdmissionWithPermission {
-                    admission,
-                    permission,
-                })
+                write_response(
+                    serializer,
+                    AdmissionWithPermission {
+                        admission,
+                        permission,
+                    },
+                )
             }
-            StoreRequest::AdmitAllRefreshes {} => Value::Array(self.admit_refreshes(
-                |permission, token| json!({"permission": permission, "token": token}),
-            )?),
-            StoreRequest::Finish { token } => json!({"finished": self.finish(token)?}),
-            StoreRequest::Apply { updates, cancelled } => json!(self.apply(&updates, cancelled)?),
+            StoreRequest::AdmitAllRefreshes {} => {
+                #[derive(Serialize)]
+                struct Admission<'a> {
+                    permission: &'a Descriptor,
+                    token: u64,
+                }
+
+                let admissions = self.reserve_refreshes()?;
+                serializer
+                    .collect_seq(admissions.into_iter().map(|(index, token)| Admission {
+                        permission: &self.entries[index].value.permission,
+                        token,
+                    }))
+                    .map_err(|_| Error::Panic)
+            }
+            StoreRequest::Finish { token } => serializer
+                .collect_map([("finished", self.finish(token)?)])
+                .map_err(|_| Error::Panic),
+            StoreRequest::Apply { updates, cancelled } => {
+                write_response(serializer, self.apply(&updates, cancelled)?)
+            }
             StoreRequest::ApplyChanges { updates, cancelled } => {
-                self.apply_changes(&updates, cancelled)?
+                #[derive(Serialize)]
+                struct Change<'a> {
+                    index: usize,
+                    result: &'a PermissionResult,
+                }
+
+                let mut changes = Vec::new();
+                self.apply_with(&updates, cancelled, |index, result| {
+                    changes.push(Change { index, result });
+                })?;
+                write_response(serializer, changes)
             }
-            StoreRequest::Snapshot {} => self.snapshot_value(),
-        })
+            StoreRequest::Snapshot {} => self.write_snapshot(serializer),
+        }
     }
 }
 

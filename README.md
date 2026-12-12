@@ -264,7 +264,8 @@ provides native Windows operations. The [Rust FFI](crates/ffi/src/lib.rs) define
 the operation and memory contracts published in `system_permissions.h`.
 Results own their bytes; copy borrowed views before releasing the result. Store
 calls serialize state access and do not call host code while holding a lock.
-Freeing a store requires exclusive ownership and no concurrent callers.
+Read JSON object members by name. Freeing a store requires exclusive ownership
+and no concurrent callers.
 
 `system_permissions_store_apply_snapshot` accepts the same `apply` request and
 returns the snapshot from the same store transaction. .NET uses the full snapshot

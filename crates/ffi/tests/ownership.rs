@@ -18,9 +18,13 @@ unsafe fn copied(result: *mut SystemPermissionsResult) -> (u32, Value) {
 }
 fn expect_wire(input: &str, status: u32, response: &str) {
     let (actual_status, actual_response) =
-        unsafe { copied_bytes(system_permissions_call(input.as_ptr(), input.len())) };
+        unsafe { copied(system_permissions_call(input.as_ptr(), input.len())) };
     assert_eq!(actual_status, status, "{input}");
-    assert_eq!(actual_response, response.as_bytes(), "{input}");
+    assert_eq!(
+        actual_response,
+        serde_json::from_str::<Value>(response).unwrap(),
+        "{input}"
+    );
 }
 
 unsafe fn store_query(store: *mut SystemPermissionsStore, value: Value) -> (u32, Value) {
@@ -558,14 +562,18 @@ fn admission_keeps_observations_separate_and_returns_exact_tokens_and_errors() {
         ),
     ] {
         let (actual_status, actual) = unsafe {
-            copied_bytes(system_permissions_store_call(
+            copied(system_permissions_store_call(
                 store,
                 input.as_ptr(),
                 input.len(),
             ))
         };
         assert_eq!(actual_status, status, "{input}");
-        assert_eq!(std::str::from_utf8(&actual).unwrap(), expected, "{input}");
+        assert_eq!(
+            actual,
+            serde_json::from_str::<Value>(expected).unwrap(),
+            "{input}"
+        );
     }
     unsafe { system_permissions_store_free(store) };
 }
@@ -645,7 +653,7 @@ fn store_batch_budgets_reject_excess_without_consuming_admitted_work() {
     assert_eq!(query(json!({"op":"snapshot"})), (0, original));
     assert_eq!(
         submit(&input[..MAX_INPUT_BYTES]),
-        (0, br#"{"accepted":1,"changed":true}"#.to_vec())
+        (0, br#"{"changed":true,"accepted":1}"#.to_vec())
     );
     assert_eq!(
         query(json!({"op":"snapshot"})),

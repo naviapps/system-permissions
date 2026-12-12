@@ -3,6 +3,7 @@ use permissions_core::{
     Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, Request, Store, StoreRequest, decode,
     parse_store,
 };
+use serde::{Serialize, Serializer};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
@@ -11,10 +12,10 @@ mod windows;
 /// Native C ABI version.
 pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 3u32;
 
-fn dispatch(input: &[u8]) -> Result<serde_json::Value, Error> {
+fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
-        Ok(request) => request.dispatch(),
-        Err(Error::InvalidJson) => decode::<windows::NativeCommand>(input)?.dispatch(),
+        Ok(request) => request.write_reply(serializer),
+        Err(Error::InvalidJson) => decode::<windows::NativeCommand>(input)?.dispatch(serializer),
         Err(error) => Err(error),
     }
 }
@@ -52,18 +53,28 @@ impl SystemPermissionsStore {
 #[path = "../tests/ownership.rs"]
 mod ownership;
 
-fn owned(result: Result<serde_json::Value, Error>) -> *mut SystemPermissionsResult {
+fn contained(f: impl FnOnce() -> Result<Vec<u8>, Error>) -> *mut SystemPermissionsResult {
+    let result = catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err(Error::Panic));
     let (status, data) = match result {
-        Ok(value) => (0, serde_json::to_vec(&value)),
-        Err(error) => (1, serde_json::to_vec(&error)),
+        Ok(data) => (0, data),
+        Err(error) => (
+            1,
+            serde_json::to_vec(&error).unwrap_or_else(|_| br#"{"error":"panic"}"#.to_vec()),
+        ),
     };
-    // All possible values have infallible JSON representations (no floats or custom serializers).
-    let data = data.unwrap_or_else(|_| br#"{"error":"panic"}"#.to_vec());
     Box::into_raw(Box::new(SystemPermissionsResult { status, data }))
 }
 
-fn contained(f: impl FnOnce() -> Result<serde_json::Value, Error>) -> *mut SystemPermissionsResult {
-    owned(catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err(Error::Panic)))
+fn encode(value: impl Serialize) -> Result<Vec<u8>, Error> {
+    serde_json::to_vec(&value).map_err(|_| Error::Panic)
+}
+
+fn write_bytes(
+    write: impl FnOnce(&mut serde_json::Serializer<&mut Vec<u8>>) -> Result<(), Error>,
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    write(&mut serde_json::Serializer::new(&mut bytes))?;
+    Ok(bytes)
 }
 
 #[unsafe(no_mangle)]
@@ -137,7 +148,7 @@ pub unsafe extern "C" fn system_permissions_call(
     data: *const u8,
     len: usize,
 ) -> *mut SystemPermissionsResult {
-    contained(|| dispatch(unsafe { input(data, len)? }))
+    contained(|| write_bytes(|serializer| dispatch(unsafe { input(data, len)? }, serializer)))
 }
 
 /// Decodes a standalone UTF-8 JSON permission descriptor. The input budget is
@@ -160,10 +171,7 @@ pub unsafe extern "C" fn system_permissions_decode_descriptor(
             return Err(Error::InvalidJson);
         }
         let descriptor: Descriptor = decode(unsafe { input(data, len)? })?;
-        Request::ValidateDescriptor {
-            permission: descriptor,
-        }
-        .dispatch()
+        encode(descriptor.validated()?)
     })
 }
 
@@ -285,7 +293,7 @@ pub unsafe extern "C" fn system_permissions_store_call(
         // Only the mutex grants access to mutable state.
         let store = unsafe { SystemPermissionsStore::borrow(store)? };
         let request = parse_store(unsafe { input(data, len)? })?;
-        store.lock()?.dispatch(request)
+        write_bytes(|serializer| store.lock()?.write_reply(request, serializer))
     })
 }
 
@@ -311,9 +319,14 @@ pub unsafe extern "C" fn system_permissions_store_apply_snapshot(
         else {
             return Err(Error::InvalidJson);
         };
-        store
-            .lock()?
-            .apply_snapshot(&updates, cancelled, results_only_when_changed)
+        write_bytes(|serializer| {
+            store.lock()?.write_applied_snapshot(
+                &updates,
+                cancelled,
+                results_only_when_changed,
+                serializer,
+            )
+        })
     })
 }
 
@@ -344,7 +357,7 @@ pub unsafe extern "C" fn system_permissions_store_finish_many(
             }
             unsafe { std::slice::from_raw_parts(tokens, count) }
         };
-        Ok(serde_json::json!(store.lock()?.finish_many(tokens)?))
+        encode(store.lock()?.finish_many(tokens)?)
     })
 }
 

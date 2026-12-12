@@ -1,9 +1,9 @@
 //! Explicit Windows calls execute on the calling thread, outside the Store mutex.
-use permissions_core::{Descriptor, Error, Options};
 #[cfg(not(windows))]
-use permissions_core::{OperationError, PermissionResult};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use permissions_core::OperationError;
+use permissions_core::PermissionResult;
+use permissions_core::{Descriptor, Error, Options};
+use serde::{Deserialize, Serialize, Serializer};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
@@ -23,38 +23,48 @@ pub(super) struct Arguments {
     options: Options,
 }
 
+#[derive(Serialize)]
+struct RequestReply {
+    result: PermissionResult,
+}
+
 impl NativeCommand {
-    pub(super) fn dispatch(self) -> Result<Value, Error> {
+    pub(super) fn dispatch<S: Serializer>(self, serializer: S) -> Result<S::Ok, Error> {
         let arguments = match &self {
             Self::Status(arguments) | Self::Request(arguments) | Self::OpenSettings(arguments) => {
                 arguments
             }
         };
-        self.invoke(arguments)
+        self.invoke(arguments, serializer)
     }
 
     #[cfg(windows)]
-    fn invoke(&self, arguments: &Arguments) -> Result<Value, Error> {
+    fn invoke<S: Serializer>(&self, arguments: &Arguments, serializer: S) -> Result<S::Ok, Error> {
         let privacy = system_permissions_windows::ValidatedPrivacy::new(
             &arguments.permission,
             &arguments.options,
         )?;
-        Ok(match self {
-            Self::Status(_) => json!(privacy.status()),
-            Self::Request(_) => json!({"result": privacy.request()}),
-            Self::OpenSettings(_) => json!(privacy.open_settings()),
-        })
+        match self {
+            Self::Status(_) => privacy.status().serialize(serializer),
+            Self::Request(_) => RequestReply {
+                result: privacy.request(),
+            }
+            .serialize(serializer),
+            Self::OpenSettings(_) => privacy.open_settings().serialize(serializer),
+        }
+        .map_err(|_| Error::Panic)
     }
 
     #[cfg(not(windows))]
-    fn invoke(&self, arguments: &Arguments) -> Result<Value, Error> {
+    fn invoke<S: Serializer>(&self, arguments: &Arguments, serializer: S) -> Result<S::Ok, Error> {
         arguments.options.validate_for(&arguments.permission)?;
         let result: PermissionResult = PermissionResult::Failed {
             error: OperationError::ApiUnavailable,
         };
-        Ok(match self {
-            Self::Request(_) => json!({"result": result}),
-            Self::Status(_) | Self::OpenSettings(_) => json!(result),
-        })
+        match self {
+            Self::Request(_) => RequestReply { result }.serialize(serializer),
+            Self::Status(_) | Self::OpenSettings(_) => result.serialize(serializer),
+        }
+        .map_err(|_| Error::Panic)
     }
 }

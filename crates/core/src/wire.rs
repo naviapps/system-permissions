@@ -4,8 +4,8 @@ use crate::{
     metadata::{admit_access_on_platforms, admit_settings_on_platforms},
     validate_identifier,
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::Value;
 
 pub const MAX_INPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_PERMISSIONS: usize = 1024;
@@ -131,86 +131,111 @@ pub fn parse_store(input: &[u8]) -> Result<StoreRequest, Error> {
 
 impl Request {
     pub fn dispatch(self) -> Result<Value, Error> {
-        Ok(match self {
+        self.write_reply(serde_json::value::Serializer)
+    }
+
+    /// Validate and serialize the typed result without building a JSON value tree.
+    pub fn write_reply<S: Serializer>(self, serializer: S) -> Result<S::Ok, Error> {
+        match self {
             Self::Metadata {
                 platform,
                 permission,
                 options,
-            } => json!(metadata(&permission, platform, options.as_ref())?),
+            } => write_response(
+                serializer,
+                metadata(&permission, platform, options.as_ref())?,
+            ),
             Self::DefaultOptions {
                 platform,
                 permission,
-            } => json!(crate::metadata::default_options(&permission, platform)?),
+            } => write_response(
+                serializer,
+                crate::metadata::default_options(&permission, platform)?,
+            ),
             Self::AdmitAccess {
                 platform,
                 permission,
                 request,
                 options,
             } => match platform {
-                Some(platform) => json!(admit_access(
-                    &permission,
-                    platform,
-                    request,
-                    options.as_ref()
-                )?),
-                None => json!(admit_access_on_platforms(
-                    &permission,
-                    request,
-                    options.as_ref()
-                )?),
+                Some(platform) => write_response(
+                    serializer,
+                    admit_access(&permission, platform, request, options.as_ref())?,
+                ),
+                None => write_response(
+                    serializer,
+                    admit_access_on_platforms(&permission, request, options.as_ref())?,
+                ),
             },
             Self::AdmitSettings {
                 platform,
                 permission,
                 options,
             } => match platform {
-                Some(platform) => json!(admit_settings(&permission, platform, options.as_ref())?),
-                None => json!(admit_settings_on_platforms(&permission, options.as_ref())?),
+                Some(platform) => write_response(
+                    serializer,
+                    admit_settings(&permission, platform, options.as_ref())?,
+                ),
+                None => write_response(
+                    serializer,
+                    admit_settings_on_platforms(&permission, options.as_ref())?,
+                ),
             },
-            Self::ValidateDescriptor { permission } => json!(permission.validated()?),
+            Self::ValidateDescriptor { permission } => {
+                write_response(serializer, permission.validated()?)
+            }
             Self::ValidateOptions {
                 permission,
                 options,
             } => {
                 options.validate_for(&permission)?;
-                json!(options)
+                write_response(serializer, options)
             }
-            Self::AllowsAccess { status } => json!(status.allows_access()),
+            Self::AllowsAccess { status } => write_response(serializer, status.allows_access()),
             Self::ResultAllowsAccess { result } => {
                 result.validate()?;
-                json!(result.allows_access())
+                write_response(serializer, result.allows_access())
             }
             Self::ValidateIdentifier { identifier } => {
                 if identifier.len() > crate::model::MAX_TEXT {
                     return Err(Error::LimitExceeded);
                 }
-                match validate_identifier(&identifier) {
-                    Some(reason) => json!({"error": reason}),
-                    None => json!({}),
-                }
+                serializer
+                    .collect_map(validate_identifier(&identifier).map(|reason| ("error", reason)))
+                    .map_err(|_| Error::Panic)
             }
             Self::ValidateUsageDescriptionKeys { keys } => {
                 crate::model::validate_usage_description_keys(&keys)?;
-                json!(crate::model::unique_usage_keys(&keys).collect::<Vec<_>>())
+                serializer
+                    .collect_seq(crate::model::unique_usage_keys(&keys))
+                    .map_err(|_| Error::Panic)
             }
-            Self::StoreBatchLimit {} => json!(MAX_PERMISSIONS),
-            Self::BuiltIns {} => json!(
+            Self::StoreBatchLimit {} => write_response(serializer, MAX_PERMISSIONS),
+            Self::BuiltIns {} => write_response(
+                serializer,
                 BUILT_IN_IDS
                     .iter()
                     .filter(|&&id| id != "automation")
                     .map(|id| Descriptor::built_in(id))
-                    .collect::<Result<Vec<_>, _>>()?
+                    .collect::<Result<Vec<_>, _>>()?,
             ),
             Self::ValidateResult { result } => {
                 result.validate()?;
-                json!(result)
+                write_response(serializer, result)
             }
             Self::ValidateSettingsResult { result } => {
                 result.validate()?;
-                json!(result)
+                write_response(serializer, result)
             }
-        })
+        }
     }
+}
+
+pub(crate) fn write_response<S: Serializer>(
+    serializer: S,
+    value: impl Serialize,
+) -> Result<S::Ok, Error> {
+    value.serialize(serializer).map_err(|_| Error::Panic)
 }
 
 pub fn call(input: &[u8]) -> Result<Value, Error> {
