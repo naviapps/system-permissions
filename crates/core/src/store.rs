@@ -72,6 +72,17 @@ impl<'de> Deserialize<'de> for Update {
     }
 }
 
+impl Update {
+    fn validate(&self) -> Result<(), Error> {
+        self.permission.validate()?;
+        self.result.validate()?;
+        if self.token == 0 {
+            return Err(Error::InvalidToken);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ApplyOutcome {
     pub changed: bool,
@@ -131,6 +142,14 @@ struct Entry {
 }
 
 impl Entry {
+    fn observe(&mut self, result: &PermissionResult) -> Option<PermissionResult> {
+        if self.observed.as_ref() == Some(result) {
+            None
+        } else {
+            self.observed.replace(result.clone())
+        }
+    }
+
     fn request_pending(&self) -> bool {
         self.reservation.and_then(|work| work.kind) == Some(WorkKind::Request)
     }
@@ -283,16 +302,22 @@ impl Store {
         let Some(index) = self.index(permission)? else {
             return Ok(None);
         };
-        let observed = &mut self.entries[index].observed;
-        let previous_result = if observed.as_ref() == Some(&result) {
-            None
-        } else {
-            observed.replace(result.clone())
-        };
         Ok(Some(Observation {
+            previous_result: self.entries[index].observe(&result),
             result,
-            previous_result,
         }))
+    }
+
+    /// Record a sample by its current tracking position. Return the previous
+    /// sample only when it changed. Tracking must remain fixed across a poll.
+    pub fn record_transition(
+        &mut self,
+        index: usize,
+        result: &PermissionResult,
+    ) -> Result<Option<PermissionResult>, Error> {
+        result.validate()?;
+        let entry = self.entries.get_mut(index).ok_or(Error::InvalidResult)?;
+        Ok(entry.observe(result))
     }
 
     /// Begins manually ordered work, superseding prior work and typed request priority.
@@ -469,12 +494,8 @@ impl Store {
         let mut seen = HashSet::new();
         let mut pending = Vec::new();
         for update in updates {
+            update.validate()?;
             let permission = &update.permission;
-            permission.validate()?;
-            update.result.validate()?;
-            if update.token == 0 {
-                return Err(Error::InvalidToken);
-            }
             let identity = (
                 permission.id.as_str(),
                 permission.target_application.as_deref(),
@@ -505,6 +526,25 @@ impl Store {
             }
         }
         Ok(ApplyOutcome { changed, accepted })
+    }
+
+    /// Validate a completed scoped operation, retire its reservation if current,
+    /// and return the stored result. A stale completion can only read the result.
+    /// Cancellation retires current work without changing the result.
+    pub fn complete_scoped(
+        &mut self,
+        update: Update,
+        cancelled: bool,
+    ) -> Result<Option<&PermissionResult>, Error> {
+        update.validate()?;
+        let Some(index) = self.validated_index(&update.permission)? else {
+            return Ok(None);
+        };
+        let entry = &mut self.entries[index];
+        if entry.finish(|token| token == update.token) && !cancelled {
+            entry.value.result = update.result;
+        }
+        Ok((!cancelled).then_some(&entry.value.result))
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -583,11 +623,21 @@ impl Store {
                 self.replace_tracking(&permissions)?;
                 self.write_snapshot(serializer)
             }
+            StoreRequest::TrackObservations { permissions } => {
+                self.replace_tracking(&permissions)?;
+                write_response(
+                    serializer,
+                    Sequence(self.values().map(|value| &value.permission)),
+                )
+            }
             StoreRequest::Get { permission } => {
                 write_response(serializer, self.result(&permission)?)
             }
             StoreRequest::RecordObservation { permission, result } => {
                 write_response(serializer, self.record_observation(&permission, result)?)
+            }
+            StoreRequest::RecordTransition { index, result } => {
+                write_response(serializer, self.record_transition(index, &result)?)
             }
             StoreRequest::Begin { permission } => write_response(
                 serializer,
@@ -667,6 +717,9 @@ impl Store {
                     changes.push(Change { index, result });
                 })?;
                 write_response(serializer, changes)
+            }
+            StoreRequest::CompleteScoped { update, cancelled } => {
+                write_response(serializer, self.complete_scoped(update, cancelled)?)
             }
             StoreRequest::Snapshot {} => self.write_snapshot(serializer),
         }

@@ -97,8 +97,8 @@ internal static class Native
 
     internal static void RequireAbi(uint version)
     {
-        if (version != 3)
-            throw new PermissionContractException("SystemPermissions requires native ABI 3.", "incompatibleAbi");
+        if (version != 4)
+            throw new PermissionContractException("SystemPermissions requires native ABI 4.", "incompatibleAbi");
     }
 
     internal static IntPtr CreateStore()

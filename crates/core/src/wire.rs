@@ -73,11 +73,18 @@ pub enum StoreRequest {
     Track {
         permissions: Vec<Descriptor>,
     },
+    TrackObservations {
+        permissions: Vec<Descriptor>,
+    },
     Get {
         permission: Descriptor,
     },
     RecordObservation {
         permission: Descriptor,
+        result: PermissionResult,
+    },
+    RecordTransition {
+        index: usize,
         result: PermissionResult,
     },
     Begin {
@@ -109,6 +116,10 @@ pub enum StoreRequest {
     },
     ApplyChanges {
         updates: Vec<Update>,
+        cancelled: bool,
+    },
+    CompleteScoped {
+        update: Update,
         cancelled: bool,
     },
     Snapshot {},

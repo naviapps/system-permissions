@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 // Native C ABI version.
-#define SYSTEM_PERMISSIONS_ABI_VERSION 3u
+#define SYSTEM_PERMISSIONS_ABI_VERSION 4u
 
 typedef struct SystemPermissionsResult SystemPermissionsResult;
 
@@ -116,11 +116,18 @@ void system_permissions_store_free(struct SystemPermissionsStore *store);
 //
 // - `track {permissions}` returns `{values:[{permission,result}]}`. It replaces
 //   the set, preserves retained entries and deduplicates in order.
+// - `trackObservations {permissions}` tracks the same set and returns only the
+//   canonical descriptors in tracking order.
 // - `get {permission}` returns a result or null.
 // - `begin {permission}` returns `{token:uint64 or null}`.
 // - `recordObservation {permission,result}` returns `{result,previousResult}`
 //   or null for an untracked permission. `previousResult` is null for an initial
 //   or unchanged sample. Poll samples leave admitted work and stored status intact.
+// - `recordTransition {index,result}` validates a sample for the zero-based
+//   position from the current tracking order. It returns only the previous
+//   result on a change, null for initial or unchanged samples, and
+//   `invalidResult` for an out-of-range position. Keep the tracked set fixed
+//   during indexed polling. Poll samples leave admitted work and status intact.
 // - `admit {permission,kind:"refresh"|"request"}` returns `{token:uint64 or null}`.
 // - `admitScoped {permission,options,kind:"refresh"|"request",cancelled:bool}`
 //   returns `{kind:"untracked"|"invalidOptions"|"isolated"|"suppressed"}` or
@@ -134,6 +141,9 @@ void system_permissions_store_free(struct SystemPermissionsStore *store);
 // - `applyChanges` takes an `apply` batch and returns changed results as
 //   `[{index,result}]`, using zero-based positions in the tracking order.
 //   Cancelled or unchanged batches return an empty array.
+// - `completeScoped {update:{permission,token,result},cancelled:bool}` commits
+//   and retires current scoped work, and returns the stored result. Stale work
+//   can only read that result. Cancelled or untracked work returns null.
 // - `snapshot` returns `{values:[{permission,result}]}`.
 //
 // Inconsistent metadata or duplicate update identities fail atomically.

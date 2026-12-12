@@ -527,6 +527,31 @@ fn admission_keeps_observations_separate_and_returns_exact_tokens_and_errors() {
             r#"{"previousResult":null,"result":{"kind":"supported","value":"granted"}}"#,
         ),
         (
+            r#"{"op":"trackObservations","permissions":[{"id":"camera"},{"id":"microphone"},{"id":"camera"}]}"#,
+            0,
+            r#"[{"id":"camera"},{"id":"microphone"}]"#,
+        ),
+        (
+            r#"{"op":"recordTransition","index":1,"result":{"kind":"supported","value":"limited"}}"#,
+            0,
+            r#"null"#,
+        ),
+        (
+            r#"{"op":"recordTransition","index":2,"result":{"kind":"supported","value":"denied"}}"#,
+            1,
+            r#"{"error":"invalidResult"}"#,
+        ),
+        (
+            r#"{"op":"recordTransition","index":0,"result":{"kind":"supported","value":"denied"}}"#,
+            0,
+            r#"{"kind":"supported","value":"granted"}"#,
+        ),
+        (
+            r#"{"op":"recordTransition","index":0,"result":{"kind":"supported","value":"denied"}}"#,
+            0,
+            r#"null"#,
+        ),
+        (
             r#"{"op":"get","permission":{"id":"camera"}}"#,
             0,
             r#"{"kind":"supported","value":"unknown"}"#,
@@ -559,6 +584,52 @@ fn admission_keeps_observations_separate_and_returns_exact_tokens_and_errors() {
             r#"{"op":"admit","permission":{"id":"camera"},"kind":"query"}"#,
             1,
             r#"{"error":"invalidJson"}"#,
+        ),
+        (
+            r#"{"op":"admit","permission":{"id":"camera"},"kind":"request"}"#,
+            0,
+            r#"{"token":4}"#,
+        ),
+        (
+            r#"{"op":"completeScoped","update":{"permission":{"id":"camera"},"token":3,"result":{"kind":"supported","value":"denied"}},"cancelled":false}"#,
+            0,
+            r#"{"kind":"supported","value":"unknown"}"#,
+        ),
+        (
+            r#"{"op":"completeScoped","update":{"permission":{"id":"camera"},"token":4,"result":{"kind":"unsupported","capability":{"supportsStatusCheck":false,"supportsRequest":false,"requiresRelaunch":false,"systemSettingsUrl":"relative/path"}}},"cancelled":true}"#,
+            1,
+            r#"{"error":"invalidResult"}"#,
+        ),
+        (
+            r#"{"op":"admit","permission":{"id":"camera"},"kind":"refresh"}"#,
+            0,
+            r#"{"token":null}"#,
+        ),
+        (
+            r#"{"op":"completeScoped","update":{"permission":{"id":"camera"},"token":4,"result":{"kind":"supported","value":"granted"}},"cancelled":false}"#,
+            0,
+            r#"{"kind":"supported","value":"granted"}"#,
+        ),
+        (r#"{"op":"finish","token":4}"#, 0, r#"{"finished":false}"#),
+        (
+            r#"{"op":"admit","permission":{"id":"camera"},"kind":"request"}"#,
+            0,
+            r#"{"token":5}"#,
+        ),
+        (
+            r#"{"op":"completeScoped","update":{"permission":{"id":"camera"},"token":5,"result":{"kind":"supported","value":"denied"}},"cancelled":true}"#,
+            0,
+            r#"null"#,
+        ),
+        (
+            r#"{"op":"get","permission":{"id":"camera"}}"#,
+            0,
+            r#"{"kind":"supported","value":"granted"}"#,
+        ),
+        (
+            r#"{"op":"admit","permission":{"id":"camera"},"kind":"refresh"}"#,
+            0,
+            r#"{"token":6}"#,
         ),
     ] {
         let (actual_status, actual) = unsafe {

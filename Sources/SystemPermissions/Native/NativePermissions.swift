@@ -96,10 +96,6 @@ package final class PermissionState {
     package let index: Int
     package let result: PermissionOperationResult<PermissionStatus>
   }
-  struct Observation: Decodable {
-    let result: PermissionOperationResult<PermissionStatus>
-    let previousResult: PermissionOperationResult<PermissionStatus>?
-  }
   package struct RefreshAdmission: Decodable {
     package let permission: PermissionDescriptor
     package let token: UInt64
@@ -129,6 +125,16 @@ package final class PermissionState {
       "op": "track", "permissions": types.map(\.descriptor),
     ])
     return (state, snapshot)
+  }
+
+  static func trackingObservations(_ types: [PermissionType]) throws
+    -> (state: PermissionState, types: [PermissionType])
+  {
+    let state = try PermissionState()
+    let permissions: [PermissionDescriptor] = try state.call([
+      "op": "trackObservations", "permissions": types.map(\.descriptor),
+    ])
+    return (state, try permissions.map { try PermissionType(validatedDescriptor: $0) })
   }
 
   package func admitScoped(
@@ -162,11 +168,11 @@ package final class PermissionState {
     return try call(["op": "applyChanges", "updates": values, "cancelled": false])
   }
 
-  func recordObservation(
-    _ type: PermissionType, result: PermissionOperationResult<PermissionStatus>
-  ) throws -> Observation {
+  func recordTransition(
+    at index: Int, result: PermissionOperationResult<PermissionStatus>
+  ) throws -> PermissionOperationResult<PermissionStatus>? {
     try call([
-      "op": "recordObservation", "permission": type.descriptor, "result": result,
+      "op": "recordTransition", "index": index, "result": result,
     ])
   }
 

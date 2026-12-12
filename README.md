@@ -253,7 +253,7 @@ changing tracked results or ordering.
 
 ## Rust, C and .NET
 
-The native contract uses ABI 3. Ship the bindings, native library and C header
+The native contract uses ABI 4. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -272,9 +272,18 @@ returns the snapshot from the same store transaction. .NET uses the full snapsho
 as the result of a batch refresh. Swift retains a fixed tracking order and uses
 `applyChanges` to receive only the positions and results that changed.
 
+For a private polling store, use `trackObservations` to obtain canonical
+descriptors in tracking order. Submit each validated sample with its position
+using `recordTransition`. Keep the tracked set fixed while polling. This call
+returns the previous result only for a change. The descriptor-based
+`recordObservation` supports polling a mutable tracked set.
+
 Rust coordinates stored-scope refreshes and explicit requests through `admit` and
 `finish`. `admitScoped` also validates options before reservation and identifies
 isolated Photos add-only operations without reserving any stored work.
+`completeScoped` lets a single scoped operation commit, retire its token and
+read the stored result in one store call. Separate cleanup still applies when
+the provider throws before completion or Rust rejects the update.
 `admitAllRefreshes` reserves work for all tracked scopes in one call,
 skipping scopes with pending requests. A pending request suppresses a passive
 refresh without invoking its checker. A newer request supersedes earlier work.

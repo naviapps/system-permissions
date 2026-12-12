@@ -13,8 +13,9 @@ internal static class Command
     internal sealed record WithStatus(string Op, PermissionStatus Status);
     internal sealed record UsageDescriptionKeys(string Op, string[] Keys);
     internal sealed record Track(string Op, List<PermissionDescriptor> Permissions);
-    internal sealed record RecordObservation(string Op, PermissionDescriptor Permission, PermissionOperationResult Result);
+    internal sealed record RecordTransition(string Op, int Index, PermissionOperationResult Result);
     internal sealed record Apply(string Op, IReadOnlyList<PermissionUpdate> Updates, bool Cancelled);
+    internal sealed record CompleteScoped(string Op, PermissionUpdate Update, bool Cancelled);
     internal sealed record AdmitScoped(string Op, PermissionDescriptor Permission, PermissionOptions Options, string Kind, bool Cancelled);
 }
 
@@ -29,8 +30,9 @@ internal static class Command
 [JsonSerializable(typeof(Command.WithStatus))]
 [JsonSerializable(typeof(Command.UsageDescriptionKeys))]
 [JsonSerializable(typeof(Command.Track))]
-[JsonSerializable(typeof(Command.RecordObservation))]
+[JsonSerializable(typeof(Command.RecordTransition))]
 [JsonSerializable(typeof(Command.Apply))]
+[JsonSerializable(typeof(Command.CompleteScoped))]
 [JsonSerializable(typeof(Command.AdmitScoped))]
 [JsonSerializable(typeof(PermissionDescriptor[]))]
 [JsonSerializable(typeof(PermissionMetadata))]
@@ -38,7 +40,6 @@ internal static class Command
 [JsonSerializable(typeof(PermissionChecker.PlatformAdmissions<PermissionChecker.SettingsAdmission>))]
 [JsonSerializable(typeof(PermissionSnapshot))]
 [JsonSerializable(typeof(PermissionApplyOutcome))]
-[JsonSerializable(typeof(PermissionStore.Observation))]
 [JsonSerializable(typeof(PermissionStore.RefreshAdmission[]))]
 [JsonSerializable(typeof(PermissionStore.ScopedAdmission))]
 [JsonSerializable(typeof(PermissionStore.BeginReply))]

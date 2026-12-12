@@ -43,13 +43,13 @@ public static class PermissionStatusObserver
         if (requested.Count == 0) yield break;
 
         using var state = new PermissionStore();
-        var tracked = state.TrackCaptured(requested).Values;
+        var tracked = state.TrackObservations(requested);
 
         var interval = pollingInterval ?? TimeSpan.FromSeconds(2);
         var minimumInterval = TimeSpan.FromMilliseconds(250);
         if (interval < minimumInterval) interval = minimumInterval;
 
-        var events = Channel.CreateBounded<T>(new BoundedChannelOptions(tracked.Count)
+        var events = Channel.CreateBounded<T>(new BoundedChannelOptions(tracked.Length)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
@@ -80,17 +80,17 @@ public static class PermissionStatusObserver
             {
                 while (true)
                 {
-                    foreach (var entry in tracked)
+                    for (int index = 0; index < tracked.Length; index++)
                     {
                         token.ThrowIfCancellationRequested();
-                        var permission = entry.Permission;
+                        var permission = tracked[index];
                         var selectedOptions = options?.Invoke(permission);
                         token.ThrowIfCancellationRequested();
                         var current = await checker.StatusAsync(permission, selectedOptions, token)
                             .WaitAsync(token).ConfigureAwait(false);
                         token.ThrowIfCancellationRequested();
-                        var observation = state.RecordObservation(permission, current);
-                        var value = sample(permission, observation.PreviousResult, observation.Result);
+                        var previous = state.RecordTransition(index, current);
+                        var value = sample(permission, previous, current);
                         if (value is not null) events.Writer.TryWrite(value);
                     }
                     var remaining = interval;

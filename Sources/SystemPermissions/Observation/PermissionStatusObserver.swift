@@ -198,14 +198,14 @@ public enum PermissionStatusObserver {
     let interval = PermissionStatusObservation.clampedInterval(pollingInterval)
 
     while !Task.isCancelled {
-      for type in observation.types {
+      for (index, type) in observation.types.enumerated() {
         guard !Task.isCancelled else { return }
         let selectedOptions = options(type)
         guard !Task.isCancelled else { return }
         let result = await checker.status(for: type, options: selectedOptions)
         guard !Task.isCancelled else { return }
-        let sample = try observation.state.recordObservation(type, result: result)
-        if let value = event(type, sample.previousResult, sample.result) {
+        let previous = try observation.state.recordTransition(at: index, result: result)
+        if let value = event(type, previous, result) {
           emit(value)
         }
       }
@@ -219,9 +219,7 @@ private enum PermissionStatusObservation {
 
   static func prepare(_ types: [PermissionType]) throws -> Prepared? {
     guard !types.isEmpty, !Task.isCancelled else { return nil }
-    let (state, snapshot) = try PermissionState.tracking(types)
-    let tracked = try snapshot.values.map { try PermissionType(validatedDescriptor: $0.permission) }
-    return (state, tracked)
+    return try PermissionState.trackingObservations(types)
   }
 
   static func clampedInterval(_ interval: Duration) -> Duration {

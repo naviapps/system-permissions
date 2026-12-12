@@ -19,7 +19,6 @@ public sealed class PermissionStore : IDisposable
     private bool disposed;
     internal sealed record RefreshAdmission(PermissionDescriptor Permission, ulong Token);
     internal sealed record ScopedAdmission(AdmissionKind Kind, ulong? Token, PermissionDescriptor? Permission);
-    internal sealed record Observation(PermissionOperationResult Result, PermissionOperationResult? PreviousResult);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
     internal readonly record struct BeginReply([property: JsonRequired] ulong? Token);
 
@@ -46,17 +45,20 @@ public sealed class PermissionStore : IDisposable
         return batch;
     }
 
-    public PermissionSnapshot Track(IEnumerable<PermissionDescriptor> permissions) =>
-        TrackCaptured(CaptureBatch(permissions));
-
-    internal PermissionSnapshot TrackCaptured(List<PermissionDescriptor> permissions)
+    public PermissionSnapshot Track(IEnumerable<PermissionDescriptor> permissions)
     {
-        lock (gate) return Call(new Command.Track("track", permissions), Native.Read<PermissionSnapshot>);
+        var batch = CaptureBatch(permissions);
+        lock (gate) return Call(new Command.Track("track", batch), Native.Read<PermissionSnapshot>);
     }
 
-    internal Observation RecordObservation(PermissionDescriptor permission, PermissionOperationResult result)
+    internal PermissionDescriptor[] TrackObservations(List<PermissionDescriptor> permissions)
     {
-        lock (gate) return Call(new Command.RecordObservation("recordObservation", permission, result), Native.Read<Observation>);
+        lock (gate) return Call(new Command.Track("trackObservations", permissions), Native.Read<PermissionDescriptor[]>);
+    }
+
+    internal PermissionOperationResult? RecordTransition(int index, PermissionOperationResult result)
+    {
+        lock (gate) return Call(new Command.RecordTransition("recordTransition", index, result), Native.ReadOptional<PermissionOperationResult>);
     }
 
     public PermissionOperationResult? Get(PermissionDescriptor permission)
@@ -105,8 +107,13 @@ public sealed class PermissionStore : IDisposable
             })).ConfigureAwait(false);
 
             lock (gate)
-                return ApplyChecked(updates, Native.ReadOptional<PermissionSnapshot>, true, cancellationToken)
-                    ?? throw new PermissionContractException("Missing native snapshot.", "invalidResult");
+            {
+                bool cancelled = cancellationToken.IsCancellationRequested;
+                var snapshot = Call(new Command.Apply("apply", updates, cancelled),
+                    Native.ReadOptional<PermissionSnapshot>, applySnapshot: true);
+                if (cancelled) cancellationToken.ThrowIfCancellationRequested();
+                return snapshot ?? throw new PermissionContractException("Missing native snapshot.", "invalidResult");
+            }
         }
         finally
         {
@@ -161,18 +168,24 @@ public sealed class PermissionStore : IDisposable
         }
 
         ulong token = admission.Token ?? throw new PermissionContractException("Missing admission token.", "invalidResult");
+        bool completed = false;
         try
         {
             var result = await CheckAsync().ConfigureAwait(false);
             lock (gate)
             {
-                ApplyChecked([new PermissionUpdate(permission, token, result)], Native.Read<PermissionApplyOutcome>, false, cancellationToken);
-                return ReadStatus(permission) ?? PermissionOperationResult.Supported(PermissionStatus.Unknown);
+                bool cancelled = cancellationToken.IsCancellationRequested;
+                var stored = Call(new Command.CompleteScoped("completeScoped", new PermissionUpdate(permission, token, result), cancelled),
+                    Native.ReadOptional<PermissionOperationResult>);
+                completed = true;
+                if (cancelled) cancellationToken.ThrowIfCancellationRequested();
+                return stored ?? PermissionOperationResult.Supported(PermissionStatus.Unknown);
             }
         }
         finally
         {
-            lock (gate) Finish([token]);
+            if (!completed)
+                lock (gate) Finish([token]);
         }
     }
 
@@ -180,15 +193,6 @@ public sealed class PermissionStore : IDisposable
 
     private PermissionOperationResult? ReadStatus(PermissionDescriptor permission) =>
         Call(new Command.WithPermission("get", permission), Native.ReadOptional<PermissionOperationResult>);
-
-    private TResult ApplyChecked<TResult>(PermissionUpdate[] updates, Native.ReadResponse<TResult> read,
-        bool applySnapshot, CancellationToken cancellationToken)
-    {
-        var cancelled = cancellationToken.IsCancellationRequested;
-        var result = Call(new Command.Apply("apply", updates, cancelled), read, applySnapshot);
-        if (cancelled) cancellationToken.ThrowIfCancellationRequested();
-        return result;
-    }
 
     private void Finish(ReadOnlySpan<ulong> tokens)
     {
