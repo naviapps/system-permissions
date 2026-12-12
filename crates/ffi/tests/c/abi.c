@@ -135,12 +135,12 @@ static void test_contract(void) {
 }
 
 #ifdef _WIN32
-static void test_packaged_desktop(const wchar_t *expected) {
-    wchar_t full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
-    UINT32 length = PACKAGE_FULL_NAME_MAX_LENGTH + 1;
-    assert(GetCurrentPackageFullName(&length, full_name) == ERROR_SUCCESS);
-    assert(wcscmp(expected, full_name) == 0);
+static SystemPermissionsResult *camera_status(void) {
+    return call("{\"op\":\"windowsStatus\",\"permission\":{\"id\":\"camera\"},"
+                "\"options\":{\"kind\":\"none\"}}");
+}
 
+static void test_desktop_admission(void) {
     expect(call("{\"op\":\"windowsRequest\",\"permission\":{\"id\":\"camera\"},\"options\":{"
                 "\"kind\":\"none\"}}"),
            0,
@@ -152,9 +152,22 @@ static void test_packaged_desktop(const wchar_t *expected) {
            0,
            "{\"capability\":{\"supportsStatusCheck\":true,\"supportsRequest\":false,"
            "\"systemSettingsUrl\":\"ms-settings:privacy-webcam\",\"requiresRelaunch\":false}}");
+}
 
-    SystemPermissionsResult *status = call("{\"op\":\"windowsStatus\",\"permission\":{\"id\":"
-                                           "\"camera\"},\"options\":{\"kind\":\"none\"}}");
+static void test_unpacked_desktop(void) {
+    UINT32 length = 0;
+    assert(GetCurrentPackageFullName(&length, NULL) == APPMODEL_ERROR_NO_PACKAGE);
+    expect(camera_status(), 0, "{\"kind\":\"failed\",\"error\":\"apiUnavailable\"}");
+    puts("Unpackaged desktop status, unsupported direct consent, and Settings admission passed.");
+}
+
+static void test_packaged_desktop(const wchar_t *expected) {
+    wchar_t full_name[PACKAGE_FULL_NAME_MAX_LENGTH + 1];
+    UINT32 length = PACKAGE_FULL_NAME_MAX_LENGTH + 1;
+    assert(GetCurrentPackageFullName(&length, full_name) == ERROR_SUCCESS);
+    assert(wcscmp(expected, full_name) == 0);
+
+    SystemPermissionsResult *status = camera_status();
     char *result = copy_result(status, 0);
     assert(strcmp(result, "{\"kind\":\"failed\",\"error\":\"apiUnavailable\"}") == 0 ||
            strcmp(result, "{\"kind\":\"supported\",\"value\":\"granted\"}") == 0 ||
@@ -172,8 +185,11 @@ static void test_packaged_desktop(const wchar_t *expected) {
 int wmain(int argc, wchar_t **argv) {
     assert(argc == 1 || argc == 2);
     test_contract();
+    test_desktop_admission();
     if (argc == 2) {
         test_packaged_desktop(argv[1]);
+    } else {
+        test_unpacked_desktop();
     }
     return 0;
 }

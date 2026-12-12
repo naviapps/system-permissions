@@ -1,23 +1,21 @@
 # SystemPermissions
 
-System permission contracts and native integrations for Rust, Swift, C and
-.NET. Hosts own product requirements, explanations, prompt timing and recovery UI.
+System permission contracts and native integrations for Rust, Swift and C.
+Hosts own product requirements, explanations, prompt timing and recovery UI.
 
-Start with [Swift](#swift), [Rust and C](#rust-c-and-net), or the
-[.NET installation and usage guide](bindings/dotnet/README.md).
+Start with [Swift](#swift), [Rust and C](#rust-and-c) or
+[Windows privacy](#windows-privacy).
 
 ## Layout
 
-| Path                                             | Contents                                                |
-| ------------------------------------------------ | ------------------------------------------------------- |
-| `crates/`                                        | Rust implementation and C ABI definitions               |
-| `crates/ffi/tests/c/`                            | C ABI tests                                             |
-| `Sources/`, `Tests/`                             | Swift bindings and tests                                |
-| `bindings/dotnet/src/<project>/`                 | Named .NET source projects                              |
-| `bindings/dotnet/tests/SystemPermissions.Tests/` | .NET test project and fixtures                          |
-| `Artifacts/`, `ThirdParty/`, `sdk-tooling.toml`  | Native packages, upstream notices and artifact settings |
-| `fixtures/consumers/`                            | Independent package consumers                           |
-| `distribution/`                                  | Package and native acceptance drivers                   |
+| Path                                            | Contents                                                |
+| ----------------------------------------------- | ------------------------------------------------------- |
+| `crates/`                                       | Rust implementation and C ABI definitions               |
+| `crates/ffi/tests/c/`                           | C ABI tests                                             |
+| `Sources/`, `Tests/`                            | Swift bindings and tests                                |
+| `Artifacts/`, `ThirdParty/`, `sdk-tooling.toml` | Native packages, upstream notices and artifact settings |
+| `fixtures/consumers/`                           | Independent package consumers                           |
+| `distribution/`                                 | Native acceptance drivers                               |
 
 ## Responsibility
 
@@ -39,8 +37,7 @@ access, opens Settings, changes security policy, elevates the process or install
 helpers. Cancellation cannot dismiss an OS dialog or reverse a permission change.
 Started work still supersedes older tokens even when later cancelled. Cancellation
 observed before state application publishes no result; once synchronous application
-starts, its committed outcome is retained. Swift awaits an uncooperative provider;
-.NET can stop awaiting after cancellation while that provider finishes independently.
+starts, its committed outcome is retained. Swift awaits an uncooperative provider.
 Direct Swift `PermissionChecker` status and request calls return
 `.supported(.unknown)` when cancellation is observed before or after the provider
 call. This discards the provider's observation without implying denial or
@@ -72,24 +69,43 @@ Accessibility Settings deep link is undocumented.
 [Apple's privacy guidance](https://support.apple.com/en-us/149699)
 [Apple Developer Technical Support](https://developer.apple.com/forums/thread/857997)
 
-Windows desktop applications can check camera, microphone and location privacy
-status when the native API is available, and can open the corresponding Settings
-pages. A direct consent request returns an unsupported result with the available
-Settings destination. See the [.NET Windows contract](bindings/dotnet/README.md#windows-privacy).
+## Windows privacy
+
+The `system-permissions-windows` crate checks camera, microphone and location
+privacy status for the current process without prompting. The native
+`AppCapability` API requires Windows 10 version 1903 or later. The SDK requires
+package identity for status and reports `apiUnavailable` if it cannot query the
+API. Declare `webcam`, `microphone` or `location` in the package manifest as
+appropriate. A missing capability declaration reports `restricted`.
+
+Rust exposes `status`, `request` and `open_settings`. C hosts send `windowsStatus`,
+`windowsRequest` or `windowsOpenSettings` through `system_permissions_call`. Each
+accepts `permission` and `options`. For example, a passive camera check is:
+
+```json
+{ "op": "windowsStatus", "permission": { "id": "camera" }, "options": { "kind": "none" } }
+```
+
+A direct desktop consent request reports `unsupported` with the available Settings
+destination and completes without contacting the OS.
+Use `admitSettings` to resolve a destination without opening it. Open the page
+only through an explicit host action. A successful launch reports navigation
+only. Query status again after the user returns. The adapter runs on the caller's
+thread outside the store lock.
 
 ## Notification option wire contract
 
-`notificationOptions` is an unsigned 64-bit JSON integer shared by Swift, Rust/C
-and .NET. Its named bits are SDK values, not native platform bit positions:
+`notificationOptions` is an unsigned 64-bit JSON integer shared by Swift, Rust
+and C. Each name represents an SDK-defined wire bit.
 
-| Swift option                      | .NET option                       | Wire bit |
-| --------------------------------- | --------------------------------- | -------- |
-| `alert`                           | `Alert`                           | 1        |
-| `badge`                           | `Badge`                           | 2        |
-| `sound`                           | `Sound`                           | 4        |
-| `criticalAlert`                   | `CriticalAlert`                   | 8        |
-| `provisional`                     | `Provisional`                     | 16       |
-| `providesAppNotificationSettings` | `ProvidesAppNotificationSettings` | 32       |
+| Swift option                      | Wire bit |
+| --------------------------------- | -------- |
+| `alert`                           | 1        |
+| `badge`                           | 2        |
+| `sound`                           | 4        |
+| `criticalAlert`                   | 8        |
+| `provisional`                     | 16       |
+| `providesAppNotificationSettings` | 32       |
 
 Combine named values with bitwise OR; alert plus sound is `5`. Raw values retain
 all 64 bits, including unknown bits, through validation and serialization. Unknown
@@ -97,11 +113,9 @@ bits do not add native capabilities. The macOS adapter maps each supported named
 option explicitly to `UNAuthorizationOptions`; it does not cast the raw mask.
 Windows notification authorization remains unsupported.
 
-Earlier .NET names used native Apple bit positions. Existing raw masks have no
-version or origin information and remain unchanged; hosts migrating saved values
-must translate only when their original meaning is known. There are no legacy
-aliases or automatic reinterpretations. `CarPlay`, `Announcement` and
-`TimeSensitive` are not named options in this portable contract.
+Raw masks carry neither version nor origin. Hosts migrating a saved native mask
+must translate it only when its original meaning is known. `CarPlay`,
+`Announcement` and `TimeSensitive` have no named wire bits.
 
 ## Swift
 
@@ -251,7 +265,7 @@ Use `refresh(.photos)` for a read/write observation. Options that do not apply t
 the permission return `.failed(.invalidOptions)` before invoking the checker or
 changing tracked results or ordering.
 
-## Rust, C and .NET
+## Rust and C
 
 The native contract uses ABI 4. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
@@ -268,9 +282,9 @@ Read JSON object members by name. Freeing a store requires exclusive ownership
 and no concurrent callers.
 
 `system_permissions_store_apply_snapshot` accepts the same `apply` request and
-returns the snapshot from the same store transaction. .NET uses the full snapshot
-as the result of a batch refresh. Swift retains a fixed tracking order and uses
-`applyChanges` to receive only the positions and results that changed.
+returns the snapshot from the same store transaction. Swift retains a fixed
+tracking order and uses `applyChanges` to receive only the positions and results
+that changed.
 
 For a private polling store, use `trackObservations` to obtain canonical
 descriptors in tracking order. Submit each validated sample with its position
@@ -288,7 +302,7 @@ the provider throws before completion or Rust rejects the update.
 skipping scopes with pending requests. A pending request suppresses a passive
 refresh without invoking its checker. A newer request supersedes earlier work.
 Finish every admitted token, including after cancellation, provider failure or a
-rejected commit. Swift and .NET retire each batch in one store scan through
+rejected commit. Swift retires each batch in one store scan through
 `system_permissions_store_finish_many` (`Store::finish_many` in Rust).
 Stale cleanup cannot retire a newer request. Cancellation does not revive
 earlier tokens or reverse an OS effect. Adapters retain their native task and
@@ -315,9 +329,11 @@ with `-framework CSystemPermissions`, using `-F` and a runtime search path that
 select the installed framework's parent directory. The installed C client needs
 neither Rust nor an SDK source checkout.
 
-.NET uses `NaviApps.SystemPermissions` for shared contracts/state and
-`NaviApps.SystemPermissions.Windows` for Windows integration. See the
-[.NET guide](bindings/dotnet/README.md) for installation and managed usage.
+## Historical .NET binding
+
+The [.NET guide at the last source revision with the binding](https://github.com/naviapps/system-permissions/blob/e8e1d6c81c2cd99f2c91d1d03dfaa0c2a0c8a4c1/bindings/dotnet/README.md)
+preserves the installation instructions, Windows integration and notification mask
+migration guidance for existing consumers.
 
 ## Development and verification
 
@@ -330,10 +346,9 @@ Run the check for the part you are changing from the repository root.
 | Full macOS contributor check | `mise exec -- make check`         | Xcode and the pinned tools below                       |
 
 The Swift check uses the tracked XCFramework. The full check uses mise 2026.10.15
-or later. Review [`mise.toml`](mise.toml) before trusting it. It selects the
-developer tools, including the .NET version from [`global.json`](global.json).
-[`sdk-tooling.toml`](sdk-tooling.toml) pins the shared SDK Tooling CLI and declares
-the core NuGet package inputs.
+or later. Review [`mise.toml`](mise.toml) before trusting it. It selects the pinned
+developer tools. [`sdk-tooling.toml`](sdk-tooling.toml) pins the shared CLI and
+declares the native artifact and distribution inputs.
 
 ```sh
 mise trust mise.toml
@@ -343,10 +358,9 @@ mise exec -- make check
 ```
 
 The fetch prepares the host's Cargo cache. `make check` runs lint, offline Rust
-tests and Clippy, Swift and .NET binding
-tests with synthetic effects, and the external Swift consumer against the tracked
-framework. Use `mise exec -- make lint` or `mise exec -- make format` for source
-maintenance. Set `DOTNET_BIN` to select an explicit .NET executable.
+tests and Clippy, Swift tests with synthetic effects, the standalone Swift
+consumer and the native C fixture. Use `mise exec -- make lint` or
+`mise exec -- make format` for source maintenance.
 
 Rebuild native artifacts after Rust, cbindgen, build settings or upstream notices change.
 First install both targets with
@@ -356,20 +370,17 @@ The `[native]` settings in [`sdk-tooling.toml`](sdk-tooling.toml) drive
 `mise exec -- make native`. The XCFramework bundles the ignored header from
 `crates/ffi/include/`, the module map from `crates/ffi/`, and the original notices
 in `Resources/ThirdPartyNotices.txt`.
-The tracked `Artifacts/native-build.json` records its build inputs. NuGet retains
-the original notice files, and Rust runtime provenance stays in `ThirdParty/`.
+The tracked `Artifacts/native-build.json` records its build inputs. Original notice
+files and Rust runtime provenance stay in `ThirdParty/`.
 Use `mise exec -- make generate-header` to prepare local declarations or
 `mise exec -- make check-header` to compare fresh declarations with the bundle.
 
 ### Distribution verification
 
 Run `mise exec -- make check-distribution` from a clean, committed SDK checkout.
-This verifies the tracked framework, exercises the C and managed bindings,
-tests the distribution drivers, installs both NuGet packages from a fresh
-temporary feed, and runs the independent Rust and C clients. The hosted macOS
-job uses the same check. Use `make test-bindings` for the binding fixtures alone.
-The source fixture stages the library using the
-`SystemPermissionsNativeLibrary` MSBuild property.
+This verifies the tracked framework, runs the C ABI fixture and distribution
+driver tests, and runs the independent installed Rust and C clients. The hosted
+macOS job uses the same check. Use `make test-c` for the native C fixture alone.
 
 Run the hosted macOS and Windows distribution checks from the SDK checkout at
 the intended commit on `main`:
@@ -379,47 +390,32 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
   -f sdk=system-permissions -f "revision=$(git rev-parse HEAD)"
 ```
 
-To check the downloaded core and adapter together, use the SDK checkout at the
-distribution revision and point the fixture to the local feed. The consumer
-disables reflection-based JSON serialization.
-
-```sh
-mise run sdk-tooling -- python distribution/verify_bindings.py --feed "LOCAL_PACKAGE_DIRECTORY"
-```
-
-#### Windows package acceptance
+#### Windows native acceptance
 
 Use an owned Windows x64 or ARM64 worker. Review [`mise.toml`](mise.toml) and
 install the host-native Rust version from
 [`rust-toolchain.toml`](rust-toolchain.toml), Visual Studio C++ tools for the
-x64 target, and the x64 .NET SDK from [`global.json`](global.json).
-On ARM64, follow the
-[Windows on Arm setup](https://github.com/naviapps/sdk-tooling#windows-on-arm).
-
-Run from the SDK root with your x64 .NET path. This example uses the usual
-path on an x64 host.
+x64 target and the pinned generation tools. Run from the SDK root:
 
 ```powershell
-$env:DOTNET_BIN = 'C:\Program Files\dotnet\dotnet.exe'
 mise trust mise.toml
 mise install python uv "cargo:cbindgen"
 rustup target add x86_64-pc-windows-msvc
 mise run sdk-tooling -- python distribution/verify_windows.py
 ```
 
-The driver runs the Rust, C and managed fixtures and verifies both packages
-against one staged x64 DLL. On ARM64 it uses x64 emulation. Its receipt records
-the DLL and tooling hashes, host and target, and execution mode. It writes the
-Windows-only feed to `build/windows/win-x64/`, or to `win-x64` under
-`VM_RUNNER_ARTIFACTS_DIR` when set. Keep this feed separate from the combined
-package feed.
+The driver runs Rust and C checks against the verified x64 build. On ARM64, the
+x64 executable runs under emulation. The DLL, import library and native receipt
+are in `.native-build/windows/win-x64/`. C callers use the generated
+`crates/ffi/include/system_permissions.h`, the matching import library and the DLL
+beside their executable. Keep the [runtime notices](ThirdParty/) with distributed
+native binaries.
 
-The hosted job publishes the adapter and its receipt and transfers the accepted
-DLL for the combined core alongside both verified macOS slices. Its disposable
-MSIX fixture checks package identity, nonprompting status, unsupported direct
-consent and Settings admission, then removes the package and its certificate.
-The hosted consumers exercise the same core bytes on macOS ARM64 and x64 and
-Windows x64. Set `-f windows-on-arm=true` for x64 execution on Windows ARM64.
+The hosted x64 job adds `--packaged-desktop` on a disposable GitHub-hosted runner.
+Its MSIX fixture checks package identity, nonprompting status, unsupported direct
+consent and Settings admission, then removes the package and its test certificate.
+The fixture performs only passive checks and admission. It leaves permission
+grants and Settings unchanged.
 
 #### Standalone consumers
 
@@ -460,9 +456,10 @@ mise run sdk-tooling -- rust-c-consumers \
 Default Swift tests use injected providers for requests and Settings opening. Live
 smoke tests only query nonprompting status. GitHub Actions runs the same strict
 Swift tests and standalone Swift consumer on macOS 26 and 27. The public Windows
-x64 job runs Rust and managed binding tests. The SDK Tooling distribution jobs
-cover packages and native consumers. Use owned isolated fixtures for requests,
-system UI and Windows ARM64 emulation.
+x64 source job runs Rust tests. The SDK Tooling distribution jobs verify native
+artifacts and independent consumers. Use injected effects for requests and
+Settings navigation. Run live status checks and Windows ARM64 emulation in an
+owned isolated worker.
 
 ## License
 

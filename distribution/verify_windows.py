@@ -1,27 +1,23 @@
 #!/usr/bin/env python3
-"""Build and check Windows x64 packages on an owned worker."""
+"""Build and check the Windows x64 System Permissions SDK on an owned worker."""
 
 import argparse
 import subprocess
 from pathlib import Path
 
-from sdk_tooling.adapters import load, support_inputs
+from sdk_tooling import artifacts, c_compiler, windows
+from sdk_tooling.adapters import support_inputs
 from sdk_tooling.c_headers import prepare_generated
 from sdk_tooling.native_plan import ffi_product
 from sdk_tooling.windows_delivery import (
-    RID,
-    X64Acceptance,
+    TARGET,
     acceptance_source,
-    export_native,
-    publish_package_evidence,
-    verify_packages,
+    locked_fetch_args,
+    stage_verified_library,
 )
 from sdk_tooling.workspaces import temporary_workspace
 
-from distribution.verify_bindings import WINDOWS_ADAPTER, pack_and_consume
-
 ROOT = Path(__file__).resolve().parents[1]
-RECEIPT = "system-permissions-windows.json"
 PACKAGED_FIXTURE = "fixtures/acceptance/windows/verify-package.ps1"
 
 
@@ -59,45 +55,45 @@ def check_packaged_desktop(fixture, library, host, env):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--packaged-desktop", action="store_true", help="Check an installed MSIX")
-    parser.add_argument(
-        "--export-native",
-        action="store_true",
-        help="Export the accepted build for combined NuGet packaging",
-    )
     args = parser.parse_args(argv)
-    windows, artifacts = (load(name) for name in ("windows", "artifacts"))
-    artifact_root = load("vm_environment").artifacts_dir()
-    if args.export_native and artifact_root is None:
-        parser.error("--export-native requires a verification artifact directory")
-    acceptance = X64Acceptance(ROOT)
-    host, env = acceptance.host, acceptance.env
-    env["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false"
+    host = windows.host_architecture()
+    env, tools = windows.native_msvc_environment(host, target_architecture="x64")
 
     def inputs():
         values = support_inputs(ROOT)
         if args.packaged_desktop:
             values[PACKAGED_FIXTURE] = artifacts.file_sha256(ROOT / PACKAGED_FIXTURE)
-        source = (
-            acceptance_source(ROOT, match_actions=True, environment=env) if artifact_root else None
-        )
-        return source, values
+        return acceptance_source(ROOT, match_actions=True, environment=env), values
 
     before = inputs()
-    prepare_generated(ROOT)
+    subprocess.run(locked_fetch_args(), cwd=ROOT, env=env, check=True)
+    prepare_generated(ROOT, env=env)
     native = ffi_product(ROOT)
-    built = acceptance.build(native)
+    built = windows.build_library(native, env, tools, "x64", native_host=host)
+    workspace = ("--workspace", "--target", TARGET, "--locked", "--offline")
+    subprocess.run(
+        ("cargo", "clippy", *workspace, "--all-targets", "--", "-D", "warnings"),
+        cwd=ROOT,
+        env=env,
+        check=True,
+    )
+    subprocess.run(("cargo", "test", *workspace), cwd=ROOT, env=env, check=True)
     native_root = ROOT / ".native-build"
     with (
         artifacts.build_lock(native_root),
         temporary_workspace(native_root, prefix="permissions-acceptance-") as candidate,
     ):
-        library, import_library, native_receipt = acceptance.stage(native, built, candidate)
+        verified, receipt = windows.verify_artifact(native, "x64", environment=env)
+        toolchain = {"backend": "msvc", "host": windows.MSVC_TARGETS[host], "target": TARGET}
+        if verified != built or receipt.get("toolchain") != toolchain:
+            raise ValueError("Windows x64 library differs from the selected host build")
+        library, import_library = stage_verified_library(native, built, candidate, receipt)
         fixture = candidate / "abi.exe"
-        load("c_compiler").compile_c(
-            ROOT / "crates/ffi/tests/c/abi.c",
+        c_compiler.compile_c(
+            native.ffi / "tests/c/abi.c",
             output=fixture,
-            compiler=[acceptance.tools / "cl.exe"],
-            include_dirs=[ROOT / "crates/ffi/include"],
+            compiler=[tools / "cl.exe"],
+            include_dirs=[native.ffi / "include"],
             libraries=[import_library],
             flags=("/MT",),
             style="msvc",
@@ -105,87 +101,17 @@ def main(argv=None):
             env=env,
         )
         windows.require_pe_machine(fixture, "x64")
-        acceptance.run(fixture)
-        expected = {
-            file.name: native_receipt["outputs"][file.name] for file in (library, import_library)
-        }
-        packages = pack_and_consume(
-            acceptance.dotnet,
-            library,
-            RID,
-            env,
-            candidate,
-            version=native.version,
-            expected_native_sha256=expected[library.name],
-        )
+        subprocess.run((fixture,), cwd=candidate, env=env, check=True)
         if args.packaged_desktop:
             check_packaged_desktop(fixture, library, host, env)
+        expected = {file.name: receipt["outputs"][file.name] for file in (library, import_library)}
         if artifacts.hashes((library, import_library), candidate) != expected:
             raise ValueError("Staged Windows files changed during acceptance")
         if before != inputs():
             raise ValueError("SDK inputs changed during Windows acceptance")
-        if windows.verify_artifact(native, "x64", environment=env)[1] != native_receipt:
+        if windows.verify_artifact(native, "x64", environment=env) != (built, receipt):
             raise ValueError("The Windows native build changed during acceptance")
-
-        packaged_check = (
-            "installed x64 MSIX identity, status, direct request and Settings admission"
-        )
-        receipt = {
-            "target": native_receipt["target"],
-            "runtime": RID,
-            "hostArchitecture": host,
-            "executionMode": "x64-emulation" if host == "arm64" else "native",
-            "compiler": native_receipt["compiler"],
-            "toolInputs": before[1],
-            "dependencies": native_receipt["dependencies"],
-            "cargoBuild": native_receipt["cargoBuild"],
-            "exports": native_receipt["inspection"]["exports"],
-            "abiVersions": native_receipt["abiVersions"],
-            "abiProbeArchitecture": "x64",
-            "nativeSha256": expected[library.name],
-            "packages": packages,
-            "coverage": [
-                "Rust deterministic contracts",
-                "Windows source compilation",
-                "C ownership and buffer bounds",
-                ".NET cancellation and stale-write contracts",
-                "unpackaged nonprompting status and unsupported direct request",
-                "clean local NuGet consumer",
-                *([packaged_check] if args.packaged_desktop else []),
-            ],
-            "notRun": [
-                *([] if args.packaged_desktop else [packaged_check]),
-                "OS permission prompts",
-                "Settings launch",
-                "product integration",
-            ],
-        }
-        package_directory = candidate / "packages"
-        if args.export_native:
-            verify_packages(package_directory, packages)
-            name = f"{WINDOWS_ADAPTER}.{native.version}.nupkg"
-            inventory = native_receipt["outputs"] | {
-                "native-build.json": artifacts.file_sha256(built / "native-build.json")
-            }
-            export_native(built, inventory, artifact_root)
-            publish_package_evidence(
-                package_directory,
-                receipt | {"source": before[0][0], "packages": {name: packages[name]}},
-                receipt_name=RECEIPT,
-                destination=artifact_root / "sdk-nuget-companions",
-                tooling=artifacts,
-            )
-            print(f"Verified the Windows {RID} runtime and Windows adapter on {host}.")
-            return
-        publish_package_evidence(
-            package_directory,
-            receipt,
-            receipt_name=RECEIPT,
-            destination=(artifact_root or (ROOT / "build/windows")) / RID,
-            legacy_packages_directory=True,
-            tooling=artifacts,
-        )
-    print(f"Windows {RID} nonprompting acceptance passed on {host} ({receipt['executionMode']}).")
+    print(f"Windows x64 nonprompting Rust and C acceptance passed on {host}.")
 
 
 if __name__ == "__main__":

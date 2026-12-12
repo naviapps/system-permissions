@@ -1,5 +1,5 @@
 [tooling]
-revision = "2ee88226c0722f56e5b2fa8cfcef510b4ae0fb83"
+revision = "7b44c065540638a0e67516fe9277bb5252b643fe"
 
 [[native.artifacts]]
 id = "sdk"
@@ -18,14 +18,8 @@ rust_packages = ["system-permissions"]
 framework = "Artifacts/CSystemPermissions.xcframework/macos-arm64_x86_64/CSystemPermissions.framework"
 header = "system_permissions.h"
 
-[checks.windows_bindings]
-packages = ["system-permissions-ffi"]
-projects = ["bindings/dotnet/tests/SystemPermissions.Tests/SystemPermissions.Tests.csproj"]
-
-[checks.nuget]
-package_id = "NaviApps.SystemPermissions"
-fixtures = ["fixtures/consumers/dotnet/Program.cs"]
-windows_x64 = true
+[checks.bindings]
+abi_fixture = "crates/ffi/tests/c/abi.c"
 
 [distribution.macos]
 commands = [
@@ -42,13 +36,5 @@ commands = [
     "windows",
     "distribution/verify_windows.py",
     "--packaged-desktop",
-    "--export-native",
   ],
 ]
-
-[distribution.nuget]
-package_id = "NaviApps.SystemPermissions"
-project = "bindings/dotnet/src/NaviApps.SystemPermissions/NaviApps.SystemPermissions.csproj"
-nuget_config = "bindings/dotnet/NuGet.Config"
-readme = "bindings/dotnet/README.md"
-license = "LICENSE"
