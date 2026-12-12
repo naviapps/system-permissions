@@ -160,17 +160,16 @@ def main(argv=None):
                 "product integration",
             ],
         }
+        package_directory = candidate / "packages"
         if args.export_native:
-            verify_packages(candidate / "packages", packages)
+            verify_packages(package_directory, packages)
             name = f"{WINDOWS_ADAPTER}.{native.version}.nupkg"
-            companion = candidate / "companion"
-            artifacts.stage_file(candidate / "packages" / name, companion / name)
             inventory = native_receipt["outputs"] | {
                 "native-build.json": artifacts.file_sha256(built / "native-build.json")
             }
             export_native(built, inventory, artifact_root)
             publish_package_evidence(
-                companion,
+                package_directory,
                 receipt | {"source": before[0][0], "packages": {name: packages[name]}},
                 receipt_name=RECEIPT,
                 destination=artifact_root / "sdk-nuget-companions",
@@ -179,7 +178,7 @@ def main(argv=None):
             print(f"Verified the Windows {RID} runtime and Windows adapter on {host}.")
             return
         publish_package_evidence(
-            candidate / "packages",
+            package_directory,
             receipt,
             receipt_name=RECEIPT,
             destination=(artifact_root or (ROOT / "build/windows")) / RID,
