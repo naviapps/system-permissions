@@ -5,12 +5,11 @@
 
 static void copy_result(SystemPermissionsResult *result, uint32_t status, char *response,
                         size_t capacity) {
-    assert(result != NULL && system_permissions_result_status(result) == status);
-    const uint8_t *bytes = system_permissions_result_data(result);
-    size_t length = system_permissions_result_len(result);
-    assert(bytes != NULL && length < capacity);
-    memcpy(response, bytes, length);
-    response[length] = '\0';
+    assert(result != NULL);
+    SystemPermissionsResultView view = system_permissions_result_view(result);
+    assert(view.status == status && view.data != NULL && view.length < capacity);
+    memcpy(response, view.data, view.length);
+    response[view.length] = '\0';
     system_permissions_result_free(result);
 }
 

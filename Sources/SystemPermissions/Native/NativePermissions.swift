@@ -6,8 +6,10 @@ package enum NativePermissions {
   package typealias Failure = PermissionContractError
 
   static func requireABI(_ version: UInt32 = system_permissions_abi_version()) throws {
-    guard version == 2 else {
-      throw Failure(code: "incompatibleAbi", message: "SystemPermissions requires native ABI 2.")
+    guard version == SYSTEM_PERMISSIONS_ABI_VERSION else {
+      throw Failure(
+        code: "incompatibleAbi",
+        message: "SystemPermissions requires native ABI \(SYSTEM_PERMISSIONS_ABI_VERSION).")
     }
   }
 
@@ -53,18 +55,17 @@ package enum NativePermissions {
     guard let owner else {
       throw Failure(code: "unavailable", message: "Native result allocation failed.")
     }
-    let count = system_permissions_result_len(owner)
-    guard count <= 4 * 1024 * 1024, let bytes = system_permissions_result_data(owner) else {
+    let view = system_permissions_result_view(owner)
+    guard view.length <= 4 * 1024 * 1024, let bytes = view.data else {
       system_permissions_result_free(owner)
       throw Failure(code: "invalidResult", message: "Invalid native result view.")
     }
-    let status = system_permissions_result_status(owner)
     // Tie the native allocation to the decoder's input storage.
     let data = Data(
-      bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count,
+      bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: view.length,
       deallocator: .custom { _, _ in system_permissions_result_free(owner) })
     let decoder = JSONDecoder()
-    guard status == 0 else {
+    guard view.status == 0 else {
       throw try decoder.decode(Failure.self, from: data)
     }
     return try decoder.decode(T.self, from: data)

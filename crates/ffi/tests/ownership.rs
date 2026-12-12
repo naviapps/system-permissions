@@ -5,14 +5,10 @@ use serde_json::{Value, json};
 unsafe fn copied_bytes(result: *mut SystemPermissionsResult) -> (u32, Vec<u8>) {
     assert!(!result.is_null());
     unsafe {
-        let status = system_permissions_result_status(result);
-        let bytes = std::slice::from_raw_parts(
-            system_permissions_result_data(result),
-            system_permissions_result_len(result),
-        )
-        .to_vec();
+        let view = system_permissions_result_view(result);
+        let bytes = std::slice::from_raw_parts(view.data, view.length).to_vec();
         system_permissions_result_free(result);
-        (status, bytes)
+        (view.status, bytes)
     }
 }
 
@@ -447,9 +443,10 @@ fn null_empty_oversize_invalid_utf8_and_malformed_inputs_have_owned_typed_errors
                 (1, json!({"error":error}))
             );
         }
-        assert_eq!(system_permissions_result_status(std::ptr::null()), 1);
-        assert!(system_permissions_result_data(std::ptr::null()).is_null());
-        assert_eq!(system_permissions_result_len(std::ptr::null()), 0);
+        let view = system_permissions_result_view(std::ptr::null());
+        assert_eq!(view.status, 1);
+        assert!(view.data.is_null());
+        assert_eq!(view.length, 0);
         system_permissions_result_free(std::ptr::null_mut());
         system_permissions_store_free(std::ptr::null_mut());
         let input = br#"{"op":"snapshot"}"#;

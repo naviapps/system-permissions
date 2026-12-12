@@ -41,7 +41,7 @@ fn built_ins_keep_all_24_ids_but_never_make_an_unscoped_automation() {
 }
 
 #[test]
-fn projected_inputs_match_the_full_metadata_and_standalone_validations() {
+fn default_option_projection_matches_full_metadata() {
     let built_ins = query(json!({"op":"builtIns"})).unwrap();
     let additional = [
         json!({"id":"automation","targetApplication":"com.apple.TextEdit"}),
@@ -59,23 +59,54 @@ fn projected_inputs_match_the_full_metadata_and_standalone_validations() {
                 metadata.map(|value| value["defaultOptions"].clone())
             );
         }
+    }
+}
+
+#[test]
+fn admission_before_platform_selection_matches_each_direct_decision() {
+    let built_ins = query(json!({"op":"builtIns"})).unwrap();
+    let mut custom = custom("com.example.permission");
+    custom["custom"]["usageDescriptionKeys"] = json!(["First", "Second", "First"]);
+    let additional = [
+        json!({"id":"automation","targetApplication":"com.apple.TextEdit"}),
+        custom,
+        json!({"id":"automation"}),
+    ];
+    for permission in built_ins.as_array().unwrap().iter().chain(&additional) {
         for options in [
-            json!({"kind":"none"}),
-            json!({"kind":"photos","photoAccessLevel":"addOnly"}),
+            None,
+            Some(json!({"kind":"none"})),
+            Some(json!({"kind":"photos","photoAccessLevel":"addOnly"})),
+            Some(json!({"kind":"notifications","notificationOptions":u64::MAX})),
         ] {
-            let descriptor = query(json!({"op":"validateDescriptor", "permission":permission}));
-            let expected = descriptor.and_then(|canonical| {
-                let options = query(
-                    json!({"op":"validateOptions", "permission":&canonical, "options":options}),
-                )?;
-                Ok(json!({"permission":canonical, "options":options}))
-            });
-            assert_eq!(
-                query(
-                    json!({"op":"preparePermission", "permission":permission, "options":options})
-                ),
-                expected
-            );
+            let mut input = json!({"permission":permission});
+            if let Some(options) = &options {
+                input["options"] = options.clone();
+            }
+            for (op, request) in [
+                ("admitAccess", Some(false)),
+                ("admitAccess", Some(true)),
+                ("admitSettings", None),
+            ] {
+                let mut command = input.clone();
+                command["op"] = json!(op);
+                if let Some(request) = request {
+                    command["request"] = json!(request);
+                }
+                let expected = query(json!({"op":"validateDescriptor", "permission":permission}))
+                    .and_then(|canonical| {
+                        if let Some(options) = &options {
+                            query(json!({"op":"validateOptions", "permission":permission, "options":options}))?;
+                        }
+                        let decide = |platform| {
+                            let mut request = command.clone();
+                            request["platform"] = json!(platform);
+                            query(request)
+                        };
+                        Ok(json!({"permission":canonical, "macos":decide("macos")?, "windows":decide("windows")?}))
+                    });
+                assert_eq!(query(command.clone()), expected, "{command}");
+            }
         }
     }
 }

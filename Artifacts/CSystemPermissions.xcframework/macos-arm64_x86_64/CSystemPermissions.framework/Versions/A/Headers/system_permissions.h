@@ -9,11 +9,17 @@
 #include <stdint.h>
 
 // Native C ABI version.
-#define SYSTEM_PERMISSIONS_ABI_VERSION 2u
+#define SYSTEM_PERMISSIONS_ABI_VERSION 3u
 
 typedef struct SystemPermissionsResult SystemPermissionsResult;
 
 typedef struct SystemPermissionsStore SystemPermissionsStore;
+
+typedef struct SystemPermissionsResultView {
+  uint32_t status;
+  const uint8_t *data;
+  size_t length;
+} SystemPermissionsResultView;
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,7 +42,6 @@ uint32_t system_permissions_abi_version(void);
 // - `defaultOptions {platform,permission}` returns the validated descriptor's default options.
 // - `validateDescriptor {permission}`
 // - `validateOptions {permission,options}`
-// - `preparePermission {permission,options}` returns both validated inputs with canonical metadata.
 // - `allowsAccess {status}`
 // - `resultAllowsAccess {result}` validates a status result before checking access.
 // - `validateIdentifier {identifier}`
@@ -49,6 +54,10 @@ uint32_t system_permissions_abi_version(void);
 //   a destination exists or `{result:boolean Settings result}` for an unsupported
 //   operation or options for a different permission. Admission returns a
 //   destination or result without opening Settings.
+// - Omit `platform` in `admitAccess` or `admitSettings` to validate the input once
+//   and return `{permission,macos,windows}`. The permission is canonical, and each
+//   platform field has the corresponding single-platform response. Invalid options
+//   fail the call before the host selects a platform.
 // - `validateSettingsResult {result}` checks a Settings result with a boolean supported value.
 // - `storeBatchLimit` returns the advisory entry limit for track and apply arrays.
 //
@@ -79,24 +88,13 @@ struct SystemPermissionsResult *system_permissions_call(const uint8_t *data, siz
 struct SystemPermissionsResult *system_permissions_decode_descriptor(const uint8_t *data,
                                                                      size_t len);
 
-// Reads the result status. A null result returns status 1.
+// Borrows the result status and length-delimited bytes. A null result returns
+// status 1 with an empty, null view. No NUL terminator is supplied.
 //
 // # Safety
-// Result is null or a live result allocated by this library.
-uint32_t system_permissions_result_status(const struct SystemPermissionsResult *result);
-
-// Borrows the result bytes. A null result returns a null pointer.
-//
-// # Safety
-// Result is null or live. Copy the length-delimited bytes before calling
-// result_free. No NUL terminator is supplied.
-const uint8_t *system_permissions_result_data(const struct SystemPermissionsResult *result);
-
-// Reads the byte length. A null result returns zero.
-//
-// # Safety
-// Result is null or a live result allocated by this library.
-size_t system_permissions_result_len(const struct SystemPermissionsResult *result);
+// Result is null or a live result allocated by this library. Copy any bytes
+// that need to outlive the result before calling result_free.
+struct SystemPermissionsResultView system_permissions_result_view(const struct SystemPermissionsResult *result);
 
 // # Safety
 // Result is null or exclusively owned, live, allocated by this library and freed exactly once.

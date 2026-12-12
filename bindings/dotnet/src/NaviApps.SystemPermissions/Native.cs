@@ -82,19 +82,23 @@ internal static class Native
     private static extern IntPtr StoreApplySnapshot(StoreHandle handle, byte[] data, nuint length, [MarshalAs(UnmanagedType.I1)] bool resultsOnlyWhenChanged);
     [DllImport(Library, EntryPoint = "system_permissions_store_finish_many", CallingConvention = CallingConvention.Cdecl)]
     private static extern unsafe IntPtr StoreFinishMany(StoreHandle handle, ulong* tokens, nuint count);
-    [DllImport(Library, EntryPoint = "system_permissions_result_status", CallingConvention = CallingConvention.Cdecl)]
-    private static extern uint Status(IntPtr result);
-    [DllImport(Library, EntryPoint = "system_permissions_result_data", CallingConvention = CallingConvention.Cdecl)]
-    private static extern IntPtr Data(IntPtr result);
-    [DllImport(Library, EntryPoint = "system_permissions_result_len", CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint Length(IntPtr result);
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct ResultView
+    {
+        public readonly uint Status;
+        public readonly IntPtr Data;
+        public readonly nuint Length;
+    }
+
+    [DllImport(Library, EntryPoint = "system_permissions_result_view", CallingConvention = CallingConvention.Cdecl)]
+    private static extern ResultView View(IntPtr result);
     [DllImport(Library, EntryPoint = "system_permissions_result_free", CallingConvention = CallingConvention.Cdecl)]
     private static extern void Free(IntPtr result);
 
     internal static void RequireAbi(uint version)
     {
-        if (version != 2)
-            throw new PermissionContractException("SystemPermissions requires native ABI 2.", "incompatibleAbi");
+        if (version != 3)
+            throw new PermissionContractException("SystemPermissions requires native ABI 3.", "incompatibleAbi");
     }
 
     internal static IntPtr CreateStore()
@@ -116,12 +120,11 @@ internal static class Native
         if (owner == IntPtr.Zero) throw new PermissionContractException("Missing native result.");
         try
         {
-            var size = Length(owner);
-            var pointer = Data(owner);
-            if (pointer == IntPtr.Zero || size > 4 * 1024 * 1024)
+            var view = View(owner);
+            if (view.Data == IntPtr.Zero || view.Length > 4 * 1024 * 1024)
                 throw new PermissionContractException("Invalid native result buffer.");
-            var bytes = new ReadOnlySpan<byte>(pointer.ToPointer(), checked((int)size));
-            if (Status(owner) != 0)
+            var bytes = new ReadOnlySpan<byte>(view.Data.ToPointer(), checked((int)view.Length));
+            if (view.Status != 0)
             {
                 var failure = Read<Failure>(bytes);
                 var code = failure.Error ?? "invalidResult";

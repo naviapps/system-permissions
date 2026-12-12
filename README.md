@@ -253,6 +253,12 @@ changing tracked results or ordering.
 
 ## Rust, C and .NET
 
+The native contract uses ABI 3. Ship the bindings, native library and C header
+from the same revision. C hosts that previously used `preparePermission` can
+omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
+descriptor and both platform decisions in one response. Use
+`system_permissions_result_view` to borrow the status, bytes and length together.
+
 The `system-permissions` Rust crate has no OS side effects. The Windows crate
 provides native Windows operations. The [Rust FFI](crates/ffi/src/lib.rs) defines
 the operation and memory contracts published in `system_permissions.h`.

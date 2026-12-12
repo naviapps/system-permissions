@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod windows;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 2u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 3u32;
 
 fn dispatch(input: &[u8]) -> Result<serde_json::Value, Error> {
     match decode::<Request>(input) {
@@ -22,6 +22,13 @@ fn dispatch(input: &[u8]) -> Result<serde_json::Value, Error> {
 pub struct SystemPermissionsResult {
     status: u32,
     data: Vec<u8>,
+}
+
+#[repr(C)]
+pub struct SystemPermissionsResultView {
+    pub status: u32,
+    pub data: *const u8,
+    pub length: usize,
 }
 
 pub struct SystemPermissionsStore {
@@ -90,7 +97,6 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 /// - `defaultOptions {platform,permission}` returns the validated descriptor's default options.
 /// - `validateDescriptor {permission}`
 /// - `validateOptions {permission,options}`
-/// - `preparePermission {permission,options}` returns both validated inputs with canonical metadata.
 /// - `allowsAccess {status}`
 /// - `resultAllowsAccess {result}` validates a status result before checking access.
 /// - `validateIdentifier {identifier}`
@@ -103,6 +109,10 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 ///   a destination exists or `{result:boolean Settings result}` for an unsupported
 ///   operation or options for a different permission. Admission returns a
 ///   destination or result without opening Settings.
+/// - Omit `platform` in `admitAccess` or `admitSettings` to validate the input once
+///   and return `{permission,macos,windows}`. The permission is canonical, and each
+///   platform field has the corresponding single-platform response. Invalid options
+///   fail the call before the host selects a platform.
 /// - `validateSettingsResult {result}` checks a Settings result with a boolean supported value.
 /// - `storeBatchLimit` returns the advisory entry limit for track and apply arrays.
 ///
@@ -157,47 +167,29 @@ pub unsafe extern "C" fn system_permissions_decode_descriptor(
     })
 }
 
-/// Reads the result status. A null result returns status 1.
+/// Borrows the result status and length-delimited bytes. A null result returns
+/// status 1 with an empty, null view. No NUL terminator is supplied.
 ///
 /// # Safety
-/// Result is null or a live result allocated by this library.
+/// Result is null or a live result allocated by this library. Copy any bytes
+/// that need to outlive the result before calling result_free.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn system_permissions_result_status(
+pub unsafe extern "C" fn system_permissions_result_view(
     result: *const SystemPermissionsResult,
-) -> u32 {
+) -> SystemPermissionsResultView {
     if result.is_null() || !result.is_aligned() {
-        return 1;
+        return SystemPermissionsResultView {
+            status: 1,
+            data: std::ptr::null(),
+            length: 0,
+        };
     }
-    unsafe { (*result).status }
-}
-
-/// Borrows the result bytes. A null result returns a null pointer.
-///
-/// # Safety
-/// Result is null or live. Copy the length-delimited bytes before calling
-/// result_free. No NUL terminator is supplied.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn system_permissions_result_data(
-    result: *const SystemPermissionsResult,
-) -> *const u8 {
-    if result.is_null() || !result.is_aligned() {
-        return std::ptr::null();
+    let result = unsafe { &*result };
+    SystemPermissionsResultView {
+        status: result.status,
+        data: result.data.as_ptr(),
+        length: result.data.len(),
     }
-    unsafe { (*result).data.as_ptr() }
-}
-
-/// Reads the byte length. A null result returns zero.
-///
-/// # Safety
-/// Result is null or a live result allocated by this library.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn system_permissions_result_len(
-    result: *const SystemPermissionsResult,
-) -> usize {
-    if result.is_null() || !result.is_aligned() {
-        return 0;
-    }
-    unsafe { (*result).data.len() }
 }
 
 /// # Safety
@@ -363,11 +355,9 @@ mod tests {
     fn unwinding_is_a_typed_error_and_poison_does_not_resume_mutation() {
         unsafe {
             let result = contained(|| panic!("owned test panic"));
-            assert_eq!(system_permissions_result_status(result), 1);
-            let bytes = std::slice::from_raw_parts(
-                system_permissions_result_data(result),
-                system_permissions_result_len(result),
-            );
+            let view = system_permissions_result_view(result);
+            assert_eq!(view.status, 1);
+            let bytes = std::slice::from_raw_parts(view.data, view.length);
             assert_eq!(bytes, br#"{"error":"panic"}"#);
             system_permissions_result_free(result);
             let store = system_permissions_store_new();

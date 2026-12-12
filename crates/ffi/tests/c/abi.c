@@ -11,12 +11,10 @@
 
 static void expect(SystemPermissionsResult *result, uint32_t status, const char *text) {
     assert(result != NULL);
-    assert(system_permissions_result_status(result) == status);
-    size_t length = system_permissions_result_len(result);
-    const uint8_t *data = system_permissions_result_data(result);
-    assert(data != NULL);
-    assert(length == strlen(text));
-    assert(memcmp(data, text, length) == 0);
+    SystemPermissionsResultView view = system_permissions_result_view(result);
+    assert(view.status == status && view.data != NULL);
+    assert(view.length == strlen(text));
+    assert(memcmp(view.data, text, view.length) == 0);
     system_permissions_result_free(result);
 }
 static SystemPermissionsResult *call(const char *text) {
@@ -28,22 +26,19 @@ static SystemPermissionsResult *store_call(SystemPermissionsStore *store, const 
 
 static char *copy_result(SystemPermissionsResult *result, uint32_t status) {
     assert(result != NULL);
-    assert(system_permissions_result_status(result) == status);
-    size_t count = system_permissions_result_len(result);
-    const uint8_t *data = system_permissions_result_data(result);
-    assert(data != NULL);
-    char *copy = malloc(count + 1);
+    SystemPermissionsResultView view = system_permissions_result_view(result);
+    assert(view.status == status && view.data != NULL);
+    char *copy = malloc(view.length + 1);
     assert(copy != NULL);
-    memcpy(copy, data, count);
-    copy[count] = '\0';
+    memcpy(copy, view.data, view.length);
+    copy[view.length] = '\0';
     return copy;
 }
 
 static void test_contract(void) {
     assert(system_permissions_abi_version() == SYSTEM_PERMISSIONS_ABI_VERSION);
-    assert(system_permissions_result_status(NULL) == 1);
-    assert(system_permissions_result_data(NULL) == NULL);
-    assert(system_permissions_result_len(NULL) == 0);
+    SystemPermissionsResultView absent = system_permissions_result_view(NULL);
+    assert(absent.status == 1 && absent.data == NULL && absent.length == 0);
     system_permissions_result_free(NULL);
     system_permissions_store_free(NULL);
     expect(system_permissions_call(NULL, 0), 1, "{\"error\":\"invalidBuffer\"}");
@@ -99,11 +94,11 @@ static void test_contract(void) {
     assert(first != NULL && second != NULL && first != second);
     const char *track = "{\"op\":\"track\",\"permissions\":[{\"id\":\"camera\"}]}";
     SystemPermissionsResult *tracked = store_call(first, track);
-    assert(system_permissions_result_status(tracked) == 0);
-    size_t tracked_length = system_permissions_result_len(tracked);
-    uint8_t *copy = malloc(tracked_length);
+    SystemPermissionsResultView tracked_view = system_permissions_result_view(tracked);
+    assert(tracked_view.status == 0 && tracked_view.data != NULL);
+    uint8_t *copy = malloc(tracked_view.length);
     assert(copy != NULL);
-    memcpy(copy, system_permissions_result_data(tracked), tracked_length);
+    memcpy(copy, tracked_view.data, tracked_view.length);
     expect(store_call(first,
                       "{\"op\":\"admit\",\"permission\":{\"id\":\"camera\"},\"kind\":\"refresh\"}"),
            0, "{\"token\":1}");
@@ -129,8 +124,9 @@ static void test_contract(void) {
     // Owned result views remain live across subsequent calls and store destruction.
     system_permissions_store_free(first);
     system_permissions_store_free(second);
-    assert(system_permissions_result_len(tracked) == tracked_length);
-    assert(memcmp(copy, system_permissions_result_data(tracked), tracked_length) == 0);
+    SystemPermissionsResultView after_release = system_permissions_result_view(tracked);
+    assert(after_release.status == tracked_view.status && after_release.length == tracked_view.length);
+    assert(memcmp(copy, after_release.data, after_release.length) == 0);
     system_permissions_result_free(tracked);
     free(copy);
     expect(store_call(NULL, "{\"op\":\"snapshot\"}"), 1, "{\"error\":\"invalidBuffer\"}");

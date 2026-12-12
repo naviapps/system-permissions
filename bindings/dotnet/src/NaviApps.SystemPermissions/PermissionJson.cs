@@ -8,7 +8,7 @@ internal static class Command
     internal sealed record WithPermission(string Op, PermissionDescriptor Permission);
     internal sealed record WithOptions(string Op, PermissionDescriptor Permission, PermissionOptions Options);
     internal sealed record ForPlatform(string Op, PermissionDescriptor Permission, PermissionPlatform Platform, PermissionOptions Options);
-    internal sealed record AdmitAccess(string Op, PermissionDescriptor Permission, PermissionPlatform Platform, bool Request, PermissionOptions? Options);
+    internal sealed record Admit(string Op, PermissionDescriptor Permission, PermissionOptions? Options, bool? Request = null);
     internal sealed record WithResult<T>(string Op, T Result);
     internal sealed record WithStatus(string Op, PermissionStatus Status);
     internal sealed record UsageDescriptionKeys(string Op, string[] Keys);
@@ -23,7 +23,7 @@ internal static class Command
 [JsonSerializable(typeof(Command.WithPermission))]
 [JsonSerializable(typeof(Command.WithOptions))]
 [JsonSerializable(typeof(Command.ForPlatform))]
-[JsonSerializable(typeof(Command.AdmitAccess))]
+[JsonSerializable(typeof(Command.Admit))]
 [JsonSerializable(typeof(Command.WithResult<PermissionOperationResult>))]
 [JsonSerializable(typeof(Command.WithResult<PermissionSettingsResult>))]
 [JsonSerializable(typeof(Command.WithStatus))]
@@ -34,9 +34,8 @@ internal static class Command
 [JsonSerializable(typeof(Command.AdmitScoped))]
 [JsonSerializable(typeof(PermissionDescriptor[]))]
 [JsonSerializable(typeof(PermissionMetadata))]
-[JsonSerializable(typeof(PermissionChecker.AccessAdmission))]
-[JsonSerializable(typeof(PermissionChecker.SettingsAdmission))]
-[JsonSerializable(typeof(PermissionChecker.PreparedPermission))]
+[JsonSerializable(typeof(PermissionChecker.PlatformAdmissions<PermissionChecker.AccessAdmission>))]
+[JsonSerializable(typeof(PermissionChecker.PlatformAdmissions<PermissionChecker.SettingsAdmission>))]
 [JsonSerializable(typeof(PermissionSnapshot))]
 [JsonSerializable(typeof(PermissionApplyOutcome))]
 [JsonSerializable(typeof(PermissionStore.Observation))]

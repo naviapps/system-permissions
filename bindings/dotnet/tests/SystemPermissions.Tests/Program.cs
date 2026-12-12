@@ -43,8 +43,8 @@ var camera = PermissionDescriptor.Camera;
 var granted = PermissionOperationResult.Supported(PermissionStatus.Granted);
 var denied = PermissionOperationResult.Supported(PermissionStatus.Denied);
 var unknown = PermissionOperationResult.Supported(PermissionStatus.Unknown);
-Check(Native.AbiVersion() == 2, "The binding must load the Windows desktop contract from ABI 2.");
-Rejected(() => Native.RequireAbi(1), "incompatibleAbi");
+Check(Native.AbiVersion() == 3, "The binding must load the permission contract from ABI 3.");
+Rejected(() => Native.RequireAbi(2), "incompatibleAbi");
 Check(PermissionContract.BuiltIns.Contains(camera), "Built-in descriptors must project to managed values.");
 Check(PermissionContract.AllowsAccess(PermissionStatus.Ephemeral), "A bare status must bridge to the access query.");
 Check(PermissionOperationResult.Supported(PermissionStatus.Limited).AllowsAccess && !denied.AllowsAccess,

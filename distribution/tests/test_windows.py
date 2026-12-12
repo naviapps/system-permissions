@@ -153,7 +153,7 @@ class BuildRouteTests(unittest.TestCase):
                 "outputs": artifacts.hashes((library, import_library), built),
                 "target": "x86_64-pc-windows-msvc",
                 "compiler": "rustc 1.99.1",
-                "abiVersions": {abi: 2},
+                "abiVersions": {abi: 3},
                 "dependencies": {},
                 "cargoBuild": {},
                 "inspection": {"exports": [abi]},
@@ -270,7 +270,7 @@ class BuildRouteTests(unittest.TestCase):
             self.assertEqual(
                 evidence["executionMode"], "native" if host == "x64" else "x64-emulation"
             )
-            self.assertEqual(evidence["abiVersions"], {abi: 2})
+            self.assertEqual(evidence["abiVersions"], {abi: 3})
             self.assertEqual(evidence["nativeSha256"], artifacts.file_sha256(library))
             self.assertEqual(set(evidence["packages"]), set(packages))
             self.assertEqual(

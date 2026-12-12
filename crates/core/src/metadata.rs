@@ -191,13 +191,21 @@ pub fn admit_access(
         }
         Err(error) => return Err(error),
     };
+    Ok(access_decision(metadata, request, options))
+}
+
+fn access_decision(
+    metadata: MetadataProjection<'_>,
+    request: bool,
+    options: Option<&Options>,
+) -> AccessAdmission {
     let capability = metadata.capability;
     let supported = if request {
         capability.supports_request
     } else {
         capability.supports_status_check
     };
-    Ok(if supported {
+    if supported {
         AccessAdmission::Proceed {
             options: options.cloned().unwrap_or(metadata.default_options),
         }
@@ -207,7 +215,7 @@ pub fn admit_access(
                 capability: capability.owned(),
             },
         }
-    })
+    }
 }
 
 /// Outcome of resolving an explicit Settings request without opening a destination.
@@ -235,14 +243,67 @@ pub fn admit_settings(
             });
         }
         Err(error) => return Err(error),
-    }
-    .owned();
+    };
+    Ok(settings_decision(capability))
+}
+
+fn settings_decision(capability: CapabilityProjection<'_>) -> SettingsAdmission {
+    let capability = capability.owned();
     if capability.system_settings_url.is_none() {
-        return Ok(SettingsAdmission::Complete {
+        return SettingsAdmission::Complete {
             result: SettingsResult::Unsupported { capability },
-        });
+        };
     }
-    Ok(SettingsAdmission::Open { capability })
+    SettingsAdmission::Open { capability }
+}
+
+/// The host can select a platform after the request passes validation.
+#[derive(Serialize)]
+pub(crate) struct PlatformAdmissions<T> {
+    permission: Descriptor,
+    macos: T,
+    windows: T,
+}
+
+fn admit_platforms<T>(
+    permission: &Descriptor,
+    options: Option<&Options>,
+    decide: impl Fn(MetadataProjection<'_>) -> T,
+) -> Result<PlatformAdmissions<T>, Error> {
+    let specified = options.unwrap_or(&Options::None);
+    let kind = specified.validate_descriptor(permission)?;
+    Ok(PlatformAdmissions {
+        permission: permission.canonicalized(),
+        macos: decide(project_validated_metadata(
+            &kind,
+            Platform::Macos,
+            specified,
+        )),
+        windows: decide(project_validated_metadata(
+            &kind,
+            Platform::Windows,
+            specified,
+        )),
+    })
+}
+
+pub(crate) fn admit_access_on_platforms(
+    permission: &Descriptor,
+    request: bool,
+    options: Option<&Options>,
+) -> Result<PlatformAdmissions<AccessAdmission>, Error> {
+    admit_platforms(permission, options, |metadata| {
+        access_decision(metadata, request, options)
+    })
+}
+
+pub(crate) fn admit_settings_on_platforms(
+    permission: &Descriptor,
+    options: Option<&Options>,
+) -> Result<PlatformAdmissions<SettingsAdmission>, Error> {
+    admit_platforms(permission, options, |metadata| {
+        settings_decision(metadata.capability)
+    })
 }
 
 /// Platform-specific capability, never an observed authorization state.
@@ -316,24 +377,33 @@ fn project_metadata<'a>(
     platform: Platform,
     options: &Options,
 ) -> Result<MetadataProjection<'a>, Error> {
-    let built_in = match options.validate_descriptor(permission)? {
+    let kind = options.validate_descriptor(permission)?;
+    Ok(project_validated_metadata(&kind, platform, options))
+}
+
+fn project_validated_metadata<'a>(
+    kind: &DescriptorKind<'a>,
+    platform: Platform,
+    options: &Options,
+) -> MetadataProjection<'a> {
+    let built_in = match kind {
         DescriptorKind::BuiltIn(built_in) => built_in,
         DescriptorKind::Custom(custom) => {
-            return Ok(MetadataProjection {
+            return MetadataProjection {
                 default_options: Options::None,
                 usage_keys: UsageKeys::Custom(&custom.usage_description_keys),
                 capability: (&custom.capability).into(),
-            });
+            };
         }
     };
     if platform == Platform::Windows {
         // Desktop Windows exposes observation and Settings, with no direct
         // consent UI or invented counterparts for other macOS domains.
-        return Ok(MetadataProjection {
-            default_options: built_in.default_options,
+        return MetadataProjection {
+            default_options: built_in.default_options.clone(),
             usage_keys: UsageKeys::BuiltIn(None),
             capability: built_in.windows_privacy.projection(),
-        });
+        };
     }
     let usage_key = if matches!(
         options,
@@ -345,8 +415,8 @@ fn project_metadata<'a>(
     } else {
         built_in.usage_key
     };
-    Ok(MetadataProjection {
-        default_options: built_in.default_options,
+    MetadataProjection {
+        default_options: built_in.default_options.clone(),
         usage_keys: UsageKeys::BuiltIn(usage_key),
         capability: CapabilityProjection {
             supports_status_check: built_in.direct,
@@ -354,5 +424,5 @@ fn project_metadata<'a>(
             system_settings_url: Some(built_in.macos_settings),
             requires_relaunch: built_in.requires_relaunch,
         },
-    })
+    }
 }

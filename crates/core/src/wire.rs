@@ -1,6 +1,8 @@
 use crate::{
     BUILT_IN_IDS, Descriptor, Error, Options, PermissionResult, Platform, SettingsResult, Status,
-    Update, WorkKind, admit_access, admit_settings, metadata, validate_identifier,
+    Update, WorkKind, admit_access, admit_settings, metadata,
+    metadata::{admit_access_on_platforms, admit_settings_on_platforms},
+    validate_identifier,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,14 +24,16 @@ pub enum Request {
         permission: Descriptor,
     },
     AdmitAccess {
-        platform: Platform,
+        #[serde(default, deserialize_with = "crate::model::present")]
+        platform: Option<Platform>,
         permission: Descriptor,
         request: bool,
         #[serde(default, deserialize_with = "crate::model::present")]
         options: Option<Options>,
     },
     AdmitSettings {
-        platform: Platform,
+        #[serde(default, deserialize_with = "crate::model::present")]
+        platform: Option<Platform>,
         permission: Descriptor,
         #[serde(default, deserialize_with = "crate::model::present")]
         options: Option<Options>,
@@ -38,10 +42,6 @@ pub enum Request {
         permission: Descriptor,
     },
     ValidateOptions {
-        permission: Descriptor,
-        options: Options,
-    },
-    PreparePermission {
         permission: Descriptor,
         options: Options,
     },
@@ -146,17 +146,27 @@ impl Request {
                 permission,
                 request,
                 options,
-            } => json!(admit_access(
-                &permission,
-                platform,
-                request,
-                options.as_ref()
-            )?),
+            } => match platform {
+                Some(platform) => json!(admit_access(
+                    &permission,
+                    platform,
+                    request,
+                    options.as_ref()
+                )?),
+                None => json!(admit_access_on_platforms(
+                    &permission,
+                    request,
+                    options.as_ref()
+                )?),
+            },
             Self::AdmitSettings {
                 platform,
                 permission,
                 options,
-            } => json!(admit_settings(&permission, platform, options.as_ref())?),
+            } => match platform {
+                Some(platform) => json!(admit_settings(&permission, platform, options.as_ref())?),
+                None => json!(admit_settings_on_platforms(&permission, options.as_ref())?),
+            },
             Self::ValidateDescriptor { permission } => json!(permission.validated()?),
             Self::ValidateOptions {
                 permission,
@@ -164,13 +174,6 @@ impl Request {
             } => {
                 options.validate_for(&permission)?;
                 json!(options)
-            }
-            Self::PreparePermission {
-                permission,
-                options,
-            } => {
-                options.validate_for(&permission)?;
-                json!({"permission": permission.canonicalized(), "options": options})
             }
             Self::AllowsAccess { status } => json!(status.allows_access()),
             Self::ResultAllowsAccess { result } => {

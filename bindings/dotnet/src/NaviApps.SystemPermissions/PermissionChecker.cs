@@ -37,17 +37,15 @@ public sealed class PermissionChecker(IPermissionEnvironment environment) : IPer
     public async Task<PermissionSettingsResult> OpenSettingsAsync(PermissionDescriptor permission, PermissionOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var inputs = Prepare(permission, options);
-        if (inputs is null) return PermissionSettingsResult.Failed(PermissionError.InvalidOptions);
-        (permission, options) = inputs;
-        var admission = Native.Call(
-            new Command.ForPlatform("admitSettings", permission, environment.Platform, options),
-            Native.Read<SettingsAdmission>);
+        var admitted = Admit<SettingsAdmission>(new Command.Admit("admitSettings", permission, options));
+        if (admitted is null) return PermissionSettingsResult.Failed(PermissionError.InvalidOptions);
+        var admission = admitted.For(environment.Platform);
         cancellationToken.ThrowIfCancellationRequested();
         if (admission.Result is { } completed) return completed;
         if (admission.Capability?.SystemSettingsURL is null)
             throw new PermissionContractException("Missing Settings destination.", "invalidResult");
-        var result = await environment.OpenSettingsAsync(permission, options, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+        var result = await environment.OpenSettingsAsync(admitted.Permission, options ?? PermissionOptions.None, cancellationToken)
+            .WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return PermissionContract.Validate(result);
     }
@@ -56,19 +54,30 @@ public sealed class PermissionChecker(IPermissionEnvironment environment) : IPer
 
     internal sealed record AccessAdmission(PermissionOptions? Options, PermissionOperationResult? Result);
 
-    internal sealed record PreparedPermission(PermissionDescriptor Permission, PermissionOptions Options);
+    internal sealed record PlatformAdmissions<T>(PermissionDescriptor Permission, T Macos, T Windows)
+    {
+        internal T For(PermissionPlatform platform) => platform switch
+        {
+            PermissionPlatform.MacOS => Macos,
+            PermissionPlatform.Windows => Windows,
+            _ => throw new JsonException("Invalid permission platform.")
+        };
+    }
 
-    private static PreparedPermission? Prepare(PermissionDescriptor permission, PermissionOptions? options)
+    private static PlatformAdmissions<T>? Admit<T>(Command.Admit command)
     {
         try
         {
-            return Native.Call(new Command.WithOptions("preparePermission", permission, options ?? PermissionOptions.None),
-                Native.Read<PreparedPermission>);
+            return Native.Call(command, Native.Read<PlatformAdmissions<T>>);
+        }
+        catch (PermissionContractException error) when (error.Error == "invalidOptions")
+        {
+            return null;
         }
         catch (Exception error) when (error is PermissionContractException or JsonException)
         {
             // The combined request can fail before Rust reads the descriptor. Preserve descriptor error priority.
-            _ = PermissionContract.Validate(permission);
+            _ = PermissionContract.Validate(command.Permission);
             if (error is JsonException) throw;
             return null;
         }
@@ -77,18 +86,15 @@ public sealed class PermissionChecker(IPermissionEnvironment environment) : IPer
     private async Task<PermissionOperationResult> Execute(PermissionDescriptor permission, PermissionOptions? options, bool request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var inputs = Prepare(permission, options);
-        if (inputs is null) return PermissionOperationResult.Failed(PermissionError.InvalidOptions);
-        permission = inputs.Permission;
-        var admission = Native.Call(
-            new Command.AdmitAccess("admitAccess", permission, environment.Platform, request, options is null ? null : inputs.Options),
-            Native.Read<AccessAdmission>);
+        var admitted = Admit<AccessAdmission>(new Command.Admit("admitAccess", permission, options, request));
+        if (admitted is null) return PermissionOperationResult.Failed(PermissionError.InvalidOptions);
+        var admission = admitted.For(environment.Platform);
         cancellationToken.ThrowIfCancellationRequested();
         if (admission.Result is { } completed) return completed;
         var effectiveOptions = admission.Options ?? throw new PermissionContractException("Missing admitted options.", "invalidResult");
         var work = request
-            ? environment.RequestAsync(permission, effectiveOptions, cancellationToken)
-            : environment.StatusAsync(permission, effectiveOptions, cancellationToken);
+            ? environment.RequestAsync(admitted.Permission, effectiveOptions, cancellationToken)
+            : environment.StatusAsync(admitted.Permission, effectiveOptions, cancellationToken);
         var result = await work.WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return PermissionContract.Validate(result);
