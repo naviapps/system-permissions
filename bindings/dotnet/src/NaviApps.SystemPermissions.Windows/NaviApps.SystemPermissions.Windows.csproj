@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Windows AppCapability effects for NaviApps.SystemPermissions.</Description>
+    <PathMap>$(MSBuildProjectDirectory.Replace(',', ',,').Replace('=', '=='))=/system-permissions/dotnet/windows</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NaviApps.SystemPermissions/NaviApps.SystemPermissions.csproj"
+                      Condition="'$(SystemPermissionsPackAdapter)' != 'true'" />
+    <PackageReference Include="NaviApps.SystemPermissions" Version="[$(Version)]"
+                      Condition="'$(SystemPermissionsPackAdapter)' == 'true'" />
+  </ItemGroup>
+</Project>
