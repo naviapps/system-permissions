@@ -1,6 +1,5 @@
 param(
     [Parameter(Mandatory = $true)][string] $Work,
-    [Parameter(Mandatory = $true)][string] $SdkBin,
     [Parameter(Mandatory = $true)][string] $Fixture,
     [Parameter(Mandatory = $true)][string] $Library
 )
@@ -18,8 +17,10 @@ $alias = "system-permissions-$suffix.exe"
 $layout = Join-Path $Work 'layout'
 $package = Join-Path $Work 'permissions.msix'
 $certificatePath = Join-Path $Work 'fixture.cer'
-$makeAppx = Join-Path $SdkBin 'makeappx.exe'
-$signTool = Join-Path $SdkBin 'signtool.exe'
+$sdkVersion = $env:WINDOWSSDKVERSION.TrimEnd([char[]] '\/')
+$sdkBin = Join-Path $env:WINDOWSSDKDIR "bin\$sdkVersion\$env:VSCMD_ARG_HOST_ARCH"
+$makeAppx = Join-Path $sdkBin 'makeappx.exe'
+$signTool = Join-Path $sdkBin 'signtool.exe'
 
 New-Item -ItemType Directory -Path $layout | Out-Null
 Copy-Item -LiteralPath $Fixture -Destination (Join-Path $layout 'abi.exe')
