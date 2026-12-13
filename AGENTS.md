@@ -9,7 +9,7 @@ only when explicitly requested for distribution.
 
 Package.swift, Cargo.toml, sdk-tooling.toml, the Rust C ABI and native provenance
 own package and build contracts. Keep bindings, tests and README aligned.
-Use `mise exec -- make prepare-native` to generate the local macOS framework
+Use `mise run prepare-native` to generate the local macOS framework
 before direct SwiftPM builds. Contributor and distribution checks prepare it.
 
 Use injected effects for permission requests and Settings navigation. Limit live

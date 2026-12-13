@@ -133,7 +133,7 @@ mise trust mise.toml
 mise install
 mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
 mise exec -- cargo fetch --locked
-mise exec -- make prepare-native
+mise run prepare-native
 ```
 
 In a sibling `PermissionHost` directory, create `Package.swift` and select
@@ -350,22 +350,22 @@ preserves installation, Windows integration and notification mask migration guid
 
 Run the check for the part you are changing from the repository root.
 
-| Check                        | Command                            | Requirements                                                      |
-| ---------------------------- | ---------------------------------- | ----------------------------------------------------------------- |
-| Rust source checks           | `make check-source`                | Pinned [Rust](rust-toolchain.toml) and fetched Cargo dependencies |
-| Lint and native C ABI        | `mise exec -- make check-bindings` | macOS 26+ and pinned [developer tools](#swift)                    |
-| Swift source tests           | `mise exec -- make test`           | macOS 26+ and pinned [developer tools](#swift)                    |
-| Full macOS contributor check | `mise exec -- make check`          | macOS 26+ and pinned [developer tools](#swift)                    |
+| Check                        | Command                              | Requirements                                                      |
+| ---------------------------- | ------------------------------------ | ----------------------------------------------------------------- |
+| Rust source checks           | `mise run --skip-tools check-source` | Pinned [Rust](rust-toolchain.toml) and fetched Cargo dependencies |
+| Lint and native C ABI        | `mise run check-bindings`            | macOS 26+ and pinned [developer tools](#swift)                    |
+| Swift source tests           | `mise run test`                      | macOS 26+ and pinned [developer tools](#swift)                    |
+| Full macOS contributor check | `mise run check`                     | macOS 26+ and pinned [developer tools](#swift)                    |
 
 The [macOS setup](#swift) installs the pinned tools and fetches locked dependencies.
-For Rust changes, `cargo fetch --locked` and `make check-source` run with the
-pinned Rust toolchain. The source check runs rustfmt, Clippy and workspace tests.
-`make check` prepares the local framework, then runs lint, offline Rust tests and
-Clippy, Swift tests with synthetic effects, the standalone Swift consumer and
-the native C fixture. Run `mise exec -- make lint` or `mise exec -- make format`
-for source maintenance.
+For Rust changes, run `cargo fetch --locked` followed by
+`mise run --skip-tools check-source` for rustfmt, Clippy and workspace tests.
+`mise run check` runs the Rust source checks and prepares the framework for lint,
+Swift tests with synthetic effects, the standalone Swift consumer and the native
+C fixture. Run `mise run sdk-tooling -- quality check` or
+`mise run sdk-tooling -- quality format` for source maintenance.
 
-`make native` aliases `make prepare-native`, which generates or reuses the
+`mise run prepare-native` generates or reuses the
 verified framework and receipt under `Artifacts/`. [`sdk-tooling.toml`](sdk-tooling.toml)
 pins SDK Tooling and declares its artifact and distribution inputs. The
 XCFramework bundles the generated header from `crates/ffi/include/`, the module
@@ -374,16 +374,17 @@ SDK Tooling extracts registry dependency notices from verified Cargo archives
 and reads the standard library copyright HTML from the pinned compiler.
 The remaining Rust notices, their provenance and the original PermissionsKit
 notice stay in the source `ThirdParty/` directory.
-Use `make generate-header` to prepare local declarations, `make check-header`
-to compare them with the bundle or `make native-verify` to verify the framework
-and receipt.
+Use `mise run sdk-tooling -- c-headers generate` to prepare local declarations,
+`mise run sdk-tooling -- c-headers check` to compare them with the bundle or
+`mise run sdk-tooling -- xcframework --verify` to verify the framework and receipt.
 
 ### Distribution verification
 
-Run `mise exec -- make check-distribution` from a clean, committed SDK checkout.
+Run `mise run check-distribution` from a clean, committed SDK checkout.
 This prepares and verifies the framework, runs the C ABI fixture and distribution
 driver tests, and runs the independent installed Rust and C clients. The hosted
-macOS job uses the same check. Use `make test-c` for the native C fixture alone.
+macOS job uses the same check. After `mise run prepare-native`, run
+`mise run sdk-tooling -- check-binding c` for the native C fixture alone.
 
 Run the hosted macOS and Windows distribution checks from the SDK checkout at
 the intended commit on `main`:
@@ -422,7 +423,7 @@ grants and Settings unchanged.
 
 #### Standalone consumers
 
-`make test-consumer` builds and runs `fixtures/consumers/swift/` against a disposable
+`mise run test-consumer` builds and runs `fixtures/consumers/swift/` against a disposable
 SDK containing only `Package.swift`, `Sources`, `Artifacts` and `ThirdParty`.
 It imports both public products, loads native metadata and descriptor validation,
 round-trips a full-width notification mask and validates Settings navigation
@@ -437,8 +438,8 @@ disposable SDK uses the prepared framework. Run
 check. `--git-config` and `--mirror-config` select explicit dependency settings
 for that mode.
 
-`mise exec -- make test-installed-consumers` runs the independent Rust Git and
-installed C clients on macOS with the pinned toolchain available from the
+After `mise run prepare-native`, run `mise run sdk-tooling -- rust-c-consumers`
+for the independent Rust Git and installed C clients on macOS with the pinned toolchain available from the
 temporary consumer directory. Both exercise notification options and rejection
 of mismatched input without permission requests or OS settings access. The Rust
 client resolves a fresh Cargo lock and may fetch public registry crates into an
