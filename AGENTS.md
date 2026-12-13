@@ -4,6 +4,9 @@ Rust owns permission descriptors, metadata, validation, operation results and de
 
 Use Git on main and GitHub-hosted CI without private dependency credentials. Preserve published pins, host data, live QA and original/sealed evidence. The old permissions-kit GitHub repository must remain unchanged.
 
+Use Git commit revisions for SDK development. Create version tags and releases
+only when explicitly requested for distribution.
+
 Package.swift, Cargo.toml, sdk-tooling.toml, the Rust C ABI and native provenance
 own package and build contracts. Keep bindings, tests and README aligned.
 Use `mise exec -- make prepare-native` to generate the local macOS framework
