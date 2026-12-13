@@ -44,7 +44,7 @@ public struct PermissionChecker: PermissionChecking {
     guard let url = admission.capability?.systemSettingsURL else {
       throw PermissionContractError(code: "invalidResult", message: nil)
     }
-    let opened = environment.openURL(url)
+    let opened = try await environment.openURL(url)
     try Task.checkCancellation()
     return opened ? .supported(true) : .failed(.openFailed)
   }

@@ -16,12 +16,14 @@ fn custom(id: &str) -> Value {
 }
 
 #[test]
-fn built_ins_keep_all_24_ids_but_never_make_an_unscoped_automation() {
-    assert_eq!(BUILT_IN_IDS.len(), 24);
+fn built_ins_include_event_posting_and_omit_unscoped_automation() {
+    assert_eq!(BUILT_IN_IDS.len(), 25);
+    assert_eq!(BUILT_IN_IDS.last(), Some(&"event_posting"));
     let values = query(json!({"op":"builtIns"})).unwrap();
     let descriptors: Vec<Descriptor> = serde_json::from_value(values).unwrap();
-    assert_eq!(descriptors.len(), 23);
+    assert_eq!(descriptors.len(), 24);
     assert_eq!(descriptors[0].id, "accessibility");
+    assert_eq!(descriptors.last().unwrap().id, "event_posting");
     assert_eq!(
         descriptors
             .iter()
@@ -306,6 +308,7 @@ fn macos_metadata_keeps_settings_support_usage_and_relaunch_contracts() {
     ];
     let direct = [
         "input_monitoring",
+        "event_posting",
         "automation",
         "accessibility",
         "screen_recording",
@@ -359,6 +362,7 @@ fn macos_metadata_keeps_settings_support_usage_and_relaunch_contracts() {
             "accessibility",
             "com.apple.preference.security?Privacy_Accessibility",
         ),
+        ("event_posting", "com.apple.systempreferences"),
         (
             "notifications",
             "com.apple.preference.notifications?Notifications",

@@ -55,6 +55,14 @@ static void test_contract(void) {
            0, "{\"options\":{\"kind\":\"none\"}}");
     expect(call("{\"op\":\"validateDescriptor\",\"permission\":{\"id\":\"camera\"}}"), 0,
            "{\"id\":\"camera\"}");
+    expect(call("{\"op\":\"admitAccess\",\"platform\":\"macos\",\"request\":true,"
+                "\"permission\":{\"id\":\"event_posting\"}}"),
+           0, "{\"options\":{\"kind\":\"none\"}}");
+    expect(call("{\"op\":\"admitAccess\",\"platform\":\"windows\",\"request\":true,"
+                "\"permission\":{\"id\":\"event_posting\"}}"),
+           0,
+           "{\"result\":{\"kind\":\"unsupported\",\"capability\":{\"supportsStatusCheck\":false,"
+           "\"supportsRequest\":false,\"requiresRelaunch\":false}}}");
     static const uint8_t descriptor[] = "{\"id\":\"camera\"}";
     expect(system_permissions_decode_descriptor(descriptor, sizeof descriptor - 1), 0,
            "{\"id\":\"camera\"}");

@@ -122,6 +122,7 @@ mod tests {
         for id in [
             "accessibility",
             "input_monitoring",
+            "event_posting",
             "screen_recording",
             "full_disk_access",
         ] {

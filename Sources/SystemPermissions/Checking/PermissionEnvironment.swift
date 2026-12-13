@@ -15,7 +15,7 @@ public struct PermissionEnvironment: Sendable {
     @Sendable (PermissionType, PermissionOptions) async -> PermissionOperationResult<
       PermissionStatus
     >
-  private let openURLHandler: @Sendable (URL) -> Bool
+  private let openURLHandler: @MainActor @Sendable (URL) -> Bool
 
   /// Creates a macOS environment from side-effect closures.
   public init(
@@ -25,7 +25,7 @@ public struct PermissionEnvironment: Sendable {
     requestAccess:
       @escaping @Sendable (PermissionType, PermissionOptions) async ->
       PermissionOperationResult<PermissionStatus>,
-    openURL: @escaping @Sendable (URL) -> Bool
+    openURL: @escaping @MainActor @Sendable (URL) -> Bool
   ) {
     self.init(platform: .macOS, status: status, requestAccess: requestAccess, openURL: openURL)
   }
@@ -39,7 +39,7 @@ public struct PermissionEnvironment: Sendable {
     requestAccess:
       @escaping @Sendable (PermissionType, PermissionOptions) async ->
       PermissionOperationResult<PermissionStatus>,
-    openURL: @escaping @Sendable (URL) -> Bool
+    openURL: @escaping @MainActor @Sendable (URL) -> Bool
   ) {
     self.platform = platform
     self.statusHandler = status
@@ -61,7 +61,9 @@ public struct PermissionEnvironment: Sendable {
     await requestAccessHandler(type, options)
   }
 
-  func openURL(_ url: URL) -> Bool {
-    openURLHandler(url)
+  @MainActor
+  func openURL(_ url: URL) throws -> Bool {
+    try Task.checkCancellation()
+    return openURLHandler(url)
   }
 }

@@ -50,4 +50,6 @@ public enum PermissionType: Sendable, Hashable, Identifiable {
   case automation(targetApplication: String)
   /// Host-defined permission descriptor.
   case custom(CustomPermission)
+  /// Core Graphics access for posting synthesized input events.
+  case eventPosting
 }

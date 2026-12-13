@@ -5,6 +5,35 @@ import XCTest
 @testable import SystemPermissionsMacOS
 
 final class PermissionEnvironmentLiveTests: XCTestCase {
+  func testEventPostingObservesAndRequestsItsOwnGrant() {
+    XCTAssertEqual(eventPostingAccess(preflight: { false }), .supported(.denied))
+    var requests = 0
+    func request() -> Bool {
+      requests += 1
+      return true
+    }
+    XCTAssertEqual(eventPostingAccess(preflight: { true }, request: request), .supported(.granted))
+    XCTAssertEqual(requests, 0)
+    XCTAssertEqual(eventPostingAccess(preflight: { false }, request: request), .supported(.granted))
+    XCTAssertEqual(requests, 1)
+  }
+
+  func testEventPostingCancellationBetweenPreflightAndRequestSkipsPrompt() async {
+    let task = Task {
+      eventPostingAccess(
+        preflight: {
+          withUnsafeCurrentTask { $0?.cancel() }
+          return false
+        },
+        request: {
+          XCTFail("Cancellation before the request must skip the prompt")
+          return true
+        })
+    }
+    let result = await task.value
+    XCTAssertEqual(result, .supported(.unknown))
+  }
+
   func testLiveStatusClosureReturnsResultsForCLISafeTypes() async throws {
     let checker = PermissionChecker()
     let results = await [

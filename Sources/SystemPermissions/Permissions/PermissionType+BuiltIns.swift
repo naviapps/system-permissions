@@ -47,6 +47,7 @@ extension PermissionType {
     .removableVolumes: "removable_volumes",
     .fileProviderDomain: "file_provider_domain",
     .fullDiskAccess: "full_disk_access",
+    .eventPosting: "event_posting",
   ]
   static let builtInByIdentifier = Dictionary(
     uniqueKeysWithValues: builtInIdentifiers.map { ($0.value, $0.key) })

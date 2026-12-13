@@ -53,6 +53,18 @@ final class PermissionCheckerOpenSettingsTests: XCTestCase {
     XCTAssertEqual(result, .failed(.openFailed))
   }
 
+  func testEventPostingOpensTheGeneralSettingsDestination() async throws {
+    let checker = PermissionChecker(
+      environment: makeEnvironment { destination in
+        MainActor.preconditionIsolated()
+        XCTAssertEqual(
+          destination.absoluteString, "x-apple.systempreferences:com.apple.systempreferences")
+        return true
+      })
+    let result = try await checker.openSystemSettings(for: .eventPosting)
+    XCTAssertEqual(result, .supported(true))
+  }
+
   func testThrowsWhenCancelledBeforeOrDuringTheEffect() async throws {
     for alreadyCancelled in [false, true] {
       let checker = PermissionChecker(
@@ -80,7 +92,7 @@ final class PermissionCheckerOpenSettingsTests: XCTestCase {
 
 private func makeEnvironment(
   platform: PermissionPlatform = .macOS,
-  openURL: @escaping @Sendable (URL) -> Bool
+  openURL: @escaping @MainActor @Sendable (URL) -> Bool
 ) -> PermissionEnvironment {
   PermissionEnvironment(
     platform: platform,

@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import ApplicationServices
 import Contacts
+import CoreGraphics
 import CoreServices
 import EventKit
 import Foundation
@@ -22,6 +23,8 @@ extension PermissionEnvironment {
         return automationStatus(targetApplication: target, prompt: false)
       case .inputMonitoring:
         return .supported(CGPreflightListenEventAccess() ? .granted : .denied)
+      case .eventPosting:
+        return eventPostingAccess(preflight: CGPreflightPostEventAccess)
       case .screenRecording:
         return .supported(CGPreflightScreenCaptureAccess() ? .granted : .denied)
       case .camera:
@@ -59,6 +62,11 @@ extension PermissionEnvironment {
         return automationStatus(targetApplication: target, prompt: true)
       case .inputMonitoring:
         return .supported(CGRequestListenEventAccess() ? .granted : .denied)
+      case .eventPosting:
+        return await MainActor.run {
+          eventPostingAccess(
+            preflight: CGPreflightPostEventAccess, request: CGRequestPostEventAccess)
+        }
       case .screenRecording:
         let granted = CGRequestScreenCaptureAccess()
         return .supported(granted ? .granted : .denied)
@@ -100,9 +108,25 @@ extension PermissionEnvironment {
       }
     },
     openURL: { url in
-      NSWorkspace.shared.open(url)
+      if url.absoluteString
+        == "x-apple.systempreferences:\(PermissionChecker.systemSettingsAppIdentifier)"
+      {
+        return PermissionChecker.openSystemSettingsApp() == .supported(true)
+      }
+      return NSWorkspace.shared.open(url)
     }
   )
+}
+
+func eventPostingAccess(preflight: () -> Bool, request: (() -> Bool)? = nil)
+  -> PermissionOperationResult<PermissionStatus>
+{
+  guard !Task.isCancelled else { return .supported(.unknown) }
+  let preflightGranted = preflight()
+  guard !Task.isCancelled else { return .supported(.unknown) }
+  let granted = preflightGranted || request?() == true
+  guard !Task.isCancelled else { return .supported(.unknown) }
+  return .supported(granted ? .granted : .denied)
 }
 
 private let accessibilityTrustedCheckPromptOptionKey = "AXTrustedCheckOptionPrompt"

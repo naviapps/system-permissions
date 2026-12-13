@@ -56,7 +56,7 @@ macro_rules! privacy {
 macro_rules! built_in_permissions {
     ($($id:literal => $metadata:expr),+ $(,)?) => {
         /// Stable built-in identifiers, including target-dependent Apple Events.
-        pub const BUILT_IN_IDS: [&str; 24] = [$($id),+];
+        pub const BUILT_IN_IDS: [&str; 25] = [$($id),+];
 
         pub(crate) fn built_in_metadata(id: &str) -> Option<BuiltIn> {
             Some(match id {
@@ -111,6 +111,7 @@ built_in_permissions! {
         ..privacy!(false, "AllFiles", None)
     },
     "automation" => privacy!(true, "Automation", Some("NSAppleEventsUsageDescription")),
+    "event_posting" => BuiltIn::privacy(true, "x-apple.systempreferences:com.apple.systempreferences", None),
 }
 
 /// The built-in effects available to the Windows adapter after validation.

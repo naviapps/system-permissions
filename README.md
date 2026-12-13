@@ -50,10 +50,14 @@ On macOS, a passive Automation check returns `.supported(.unknown)` when the
 target is not running. It does not launch the target or prompt. An explicit
 request for a stopped target still returns `.failed(.apiUnavailable)`.
 
-On macOS, `.accessibility` reports `AXIsProcessTrusted()`, and `.inputMonitoring`
-reports `CGPreflightListenEventAccess()`. Check event-posting access separately
-with `CGPreflightPostEventAccess()`. Treat these statuses as process-wide
-observations and handle failures for each target operation.
+On macOS, `.accessibility` reports `AXIsProcessTrusted()`, `.inputMonitoring`
+reports `CGPreflightListenEventAccess()`, and `.eventPosting` reports
+`CGPreflightPostEventAccess()`. An explicit event-posting request prompts only
+when the check reports no grant. Its Settings action opens the System Settings
+app, and `PermissionChecker.openSystemSettingsApp()` offers that destination to
+hosts independently. Event-posting permission is unsupported on Windows.
+Treat these statuses as process-wide observations and handle failures for each
+target operation.
 The macOS 27.3 beta can list app-control utilities under
 **System & App Protection Override** with access scoped to individual apps.
 In a macOS 27.3 beta 3 test with access scoped to one app, a `.defaultTap`
