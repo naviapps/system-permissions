@@ -123,9 +123,21 @@ must translate it only when its original meaning is known. `CarPlay`,
 
 ## Swift
 
-On macOS 26 or later, use Xcode with Swift 6.3 or later. SwiftPM downloads and
-verifies the universal framework from the SDK release. In your host package,
-select `SystemPermissions`, `SystemPermissionsMacOS` or both:
+On macOS 26 or later, use Xcode with Swift 6.3 or later and mise 2026.10.15 or
+later. Check out the published SDK revision in a `system-permissions` directory.
+Review `mise.toml` and prepare the universal `CSystemPermissions.xcframework`
+from that checkout:
+
+```sh
+mise trust mise.toml
+mise install
+mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
+mise exec -- cargo fetch --locked
+mise exec -- make prepare-native
+```
+
+In a sibling `PermissionHost` directory, create `Package.swift` and select
+`SystemPermissions`, `SystemPermissionsMacOS` or both:
 
 ```swift
 // swift-tools-version: 6.3
@@ -135,7 +147,7 @@ let package = Package(
   name: "PermissionHost",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(url: "https://github.com/naviapps/system-permissions.git", exact: "0.1.0"),
+    .package(path: "../system-permissions"),
   ],
   targets: [
     .executableTarget(
@@ -319,10 +331,9 @@ complete published SDK revision:
 system-permissions = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
 ```
 
-On macOS 26 or later, download `CSystemPermissions.xcframework.zip` from the
-[SDK release](https://github.com/naviapps/system-permissions/releases/tag/v0.1.0)
-and check its SHA-256 against the release's `xcframeworks.json`.
-Install `CSystemPermissions.framework` from the universal slice with its retained notices. Include
+On macOS 26 or later, [prepare the framework](#swift) at the selected revision.
+Install `CSystemPermissions.framework` from the universal slice of
+`Artifacts/CSystemPermissions.xcframework` with its retained notices. Include
 `<CSystemPermissions/system_permissions.h>` and link with
 `-framework CSystemPermissions`, using `-F` and a runtime search path that select
 the installed framework's parent directory. The installed C client needs only
@@ -342,27 +353,17 @@ Run the check for the part you are changing from the repository root.
 | Check                        | Command                            | Requirements                                                      |
 | ---------------------------- | ---------------------------------- | ----------------------------------------------------------------- |
 | Rust source checks           | `make check-source`                | Pinned [Rust](rust-toolchain.toml) and fetched Cargo dependencies |
-| Lint and native C ABI        | `mise exec -- make check-bindings` | macOS 26+ and the setup below                                     |
-| Swift source tests           | `mise exec -- make test`           | macOS 26+ and the setup below                                     |
-| Full macOS contributor check | `mise exec -- make check`          | macOS 26+ and the setup below                                     |
+| Lint and native C ABI        | `mise exec -- make check-bindings` | macOS 26+ and pinned [developer tools](#swift)                    |
+| Swift source tests           | `mise exec -- make test`           | macOS 26+ and pinned [developer tools](#swift)                    |
+| Full macOS contributor check | `mise exec -- make check`          | macOS 26+ and pinned [developer tools](#swift)                    |
 
-On macOS, review `mise.toml` before installing the pinned developer tools:
-
-```sh
-mise trust mise.toml
-mise install
-mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
-mise exec -- cargo fetch --locked
-```
-
+The [macOS setup](#swift) installs the pinned tools and fetches locked dependencies.
 For Rust changes, `cargo fetch --locked` and `make check-source` run with the
 pinned Rust toolchain. The source check runs rustfmt, Clippy and workspace tests.
 `make check` prepares the local framework, then runs lint, offline Rust tests and
 Clippy, Swift tests with synthetic effects, the standalone Swift consumer and
 the native C fixture. Run `mise exec -- make lint` or `mise exec -- make format`
 for source maintenance.
-For direct SwiftPM builds of an edited checkout, run `mise exec -- make prepare-native`
-then use `SDK_TOOLING_LOCAL_FRAMEWORKS=1 swift build`.
 
 `make native` aliases `make prepare-native`, which generates or reuses the
 verified framework and receipt under `Artifacts/`. [`sdk-tooling.toml`](sdk-tooling.toml)

@@ -25,7 +25,7 @@ check-header:
 generate-header:
 	$(SDK_TOOLING) c-headers generate
 test: prepare-native
-	SDK_TOOLING_LOCAL_FRAMEWORKS=1 swift test -Xswiftc -warnings-as-errors
+	swift test -Xswiftc -warnings-as-errors
 test-consumer: prepare-native
 	$(SDK_TOOLING) swift-consumer
 test-c: prepare-native
