@@ -131,8 +131,7 @@ from that checkout:
 ```sh
 mise trust mise.toml
 mise install
-mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
-mise exec -- cargo fetch --locked
+mise run sdk-tooling -- distribution prepare-rust
 mise run prepare-native
 ```
 
