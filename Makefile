@@ -1,10 +1,12 @@
 SDK_TOOLING ?= mise run sdk-tooling --
 
 .DEFAULT_GOAL := check
-.PHONY: check check-source check-distribution lint format native prepare-native native-verify check-header generate-header test test-consumer test-c test-installed-consumers test-rust test-distribution-tools clean
+.PHONY: check check-source check-bindings check-distribution lint format native prepare-native native-verify check-header generate-header test test-consumer test-c test-installed-consumers test-rust test-distribution-tools clean
 
-check: check-source test test-consumer
-check-source: lint test-rust test-c
+check: check-source check-bindings test test-consumer
+check-source: test-rust
+	cargo fmt --all -- --check
+check-bindings: lint test-c
 check-distribution: test-distribution-tools test-c test-installed-consumers
 
 clean:

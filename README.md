@@ -350,13 +350,16 @@ preserves installation, Windows integration and notification mask migration guid
 
 Run the check for the part you are changing from the repository root.
 
-| Check                        | Command                           | Requirements                                           |
-| ---------------------------- | --------------------------------- | ------------------------------------------------------ |
-| Rust contracts and C ABI     | `cargo test --workspace --locked` | Rust from [`rust-toolchain.toml`](rust-toolchain.toml) |
-| Swift source tests           | `mise exec -- make test`          | macOS 26+ and pinned [developer tools](#swift)         |
-| Full macOS contributor check | `mise exec -- make check`         | macOS 26+ and pinned [developer tools](#swift)         |
+| Check                        | Command                            | Requirements                                                      |
+| ---------------------------- | ---------------------------------- | ----------------------------------------------------------------- |
+| Rust source checks           | `make check-source`                | Pinned [Rust](rust-toolchain.toml) and fetched Cargo dependencies |
+| Lint and native C ABI        | `mise exec -- make check-bindings` | macOS 26+ and pinned [developer tools](#swift)                    |
+| Swift source tests           | `mise exec -- make test`           | macOS 26+ and pinned [developer tools](#swift)                    |
+| Full macOS contributor check | `mise exec -- make check`          | macOS 26+ and pinned [developer tools](#swift)                    |
 
 The [macOS setup](#swift) installs the pinned tools and fetches locked dependencies.
+For Rust changes, `cargo fetch --locked` and `make check-source` run with the
+pinned Rust toolchain. The source check runs rustfmt, Clippy and workspace tests.
 `make check` prepares the local framework, then runs lint, offline Rust tests and
 Clippy, Swift tests with synthetic effects, the standalone Swift consumer and
 the native C fixture. Run `mise exec -- make lint` or `mise exec -- make format`
