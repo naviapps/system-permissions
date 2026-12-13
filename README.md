@@ -368,7 +368,8 @@ pins SDK Tooling and declares its artifact and distribution inputs. The
 XCFramework bundles the generated header from `crates/ffi/include/`, the module
 map from `crates/ffi/` and original notices in `Resources/ThirdPartyNotices.txt`.
 SDK Tooling extracts registry dependency notices from verified Cargo archives
-during the build. Rust runtime provenance and the original PermissionsKit
+and reads the standard library copyright HTML from the pinned compiler.
+The remaining Rust notices, their provenance and the original PermissionsKit
 notice stay in the source `ThirdParty/` directory.
 Use `make generate-header` to prepare local declarations, `make check-header`
 to compare them with the bundle or `make native-verify` to verify the framework
