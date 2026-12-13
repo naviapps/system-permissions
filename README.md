@@ -367,7 +367,9 @@ verified framework and receipt under `Artifacts/`. [`sdk-tooling.toml`](sdk-tool
 pins SDK Tooling and declares its artifact and distribution inputs. The
 XCFramework bundles the generated header from `crates/ffi/include/`, the module
 map from `crates/ffi/` and original notices in `Resources/ThirdPartyNotices.txt`.
-Original notice files and Rust runtime provenance stay in `ThirdParty/`.
+SDK Tooling extracts registry dependency notices from verified Cargo archives
+during the build. Rust runtime provenance and the original PermissionsKit
+notice stay in the source `ThirdParty/` directory.
 Use `make generate-header` to prepare local declarations, `make check-header`
 to compare them with the bundle or `make native-verify` to verify the framework
 and receipt.
@@ -405,8 +407,8 @@ The driver runs Rust and C checks against the verified x64 build. On ARM64, the
 x64 executable runs under emulation. The DLL, import library and native receipt
 are in `.native-build/windows/win-x64/`. C callers use the generated
 `crates/ffi/include/system_permissions.h`, the matching import library and the DLL
-beside their executable. Keep the [runtime notices](ThirdParty/) with distributed
-native binaries.
+beside their executable. Keep the native build's `ThirdParty/` directory with
+distributed binaries.
 
 The hosted x64 job adds `--packaged-desktop` on a disposable GitHub-hosted runner.
 Its MSIX fixture checks package identity, nonprompting status, unsupported direct
@@ -461,5 +463,5 @@ owned isolated worker.
 
 ## License
 
-This SDK is licensed under the [MIT License](LICENSE). Keep the
-[third-party notices](ThirdParty/) with redistributed artifacts.
+This SDK is licensed under the [MIT License](LICENSE). Keep the original notices
+included with each redistributed native artifact.
