@@ -340,13 +340,6 @@ Install `CSystemPermissions.framework` from the universal slice of
 the installed framework's parent directory. The installed C client needs only
 the installed native artifact and system tools.
 
-## Historical SwiftPM and .NET installation
-
-Existing direct Git SwiftPM consumers can use the
-[installation instructions at the last revision with the bundled framework](https://github.com/naviapps/system-permissions/blob/fcbe783b17f5da8ff4dc1b6c85328a4fed52fe7a/README.md#swift).
-The [historical .NET guide](https://github.com/naviapps/system-permissions/blob/e8e1d6c81c2cd99f2c91d1d03dfaa0c2a0c8a4c1/bindings/dotnet/README.md)
-preserves installation, Windows integration and notification mask migration guidance.
-
 ## Development and verification
 
 Run the check for the part you are changing from the repository root.
