@@ -26,18 +26,14 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
         }
       )
     )
-    let change = PermissionStatusObserver.Change(
-      type: .camera,
-      previousResult: .supported(.denied),
-      currentResult: .supported(.granted)
-    )
+    let update = PermissionStatusObserver.Update(type: .camera, result: .supported(.granted))
     let validationError: CustomPermission.IdentifierValidationError = .empty
     let operationError: any Error = PermissionError.invalidOptions
     let _: NotificationRequestOptions = [.alert, .badge, .sound]
 
     assertSendable(checker)
     assertHashable(customPermission)
-    assertHashable(change)
+    assertHashable(update)
     assertHashable(validationError)
     withExtendedLifetime(operationError) {}
     assertCodableRoundTrip(PermissionStatus.granted)
@@ -56,7 +52,7 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
     let status = await checker.status(for: type)
     let request = await checker.requestAccess(for: type)
     let settings = try await checker.openSystemSettings(for: type)
-    let changes = PermissionStatusObserver.changes(for: [], using: PublicPermissionChecker())
+    let updates = PermissionStatusObserver.updates(for: [], using: PublicPermissionChecker())
 
     guard case .supported(.granted) = status else {
       return XCTFail("Expected public status API to return a supported value.")
@@ -67,7 +63,7 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
     guard case .supported(true) = settings else {
       return XCTFail("Expected public settings API to return a supported value.")
     }
-    withExtendedLifetime(changes) {}
+    withExtendedLifetime(updates) {}
   }
 
   func testDocumentationSampleEntrypointsCompileFromPublicImport() async throws {
@@ -85,7 +81,7 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
     _ = PermissionType.screenRecording.capability
     _ = PermissionType.camera.missingUsageDescriptions()
     _ = PermissionType.photos.missingUsageDescriptions(options: .photos(.addOnly))
-    _ = PermissionStatusObserver.changes(
+    _ = PermissionStatusObserver.throwingUpdates(
       for: [.camera, .microphone, .contacts],
       using: PublicPermissionChecker()
     )
@@ -105,7 +101,6 @@ private func compileStatusOnlyObservationClient() async {
   let checker: any PermissionStatusChecking = PublicPermissionChecker()
   _ = await checker.status(for: .photos)
   _ = PermissionStatusObserver.updates(for: [.camera], using: checker)
-  _ = PermissionStatusObserver.changes(for: [.camera], using: checker)
 }
 
 private struct PublicPermissionChecker: PermissionStatusChecking {

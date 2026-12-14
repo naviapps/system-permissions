@@ -3,20 +3,12 @@ import SystemPermissions
 import XCTest
 
 final class PermissionStatusObserverCancellationTests: XCTestCase {
-  func testCancellationDuringInitialCheckStopsRemainingPermissions() async {
+  func testUpdatesCancellationDuringInitialCheckStopsRemainingPermissions() async {
     await assertCancellationStopsAfterCamera(round: 1)
   }
 
-  func testCancellationDuringLaterPollStopsRemainingPermissions() async {
-    await assertCancellationStopsAfterCamera(round: 2)
-  }
-
-  func testUpdatesCancellationDuringInitialCheckStopsRemainingPermissions() async {
-    await assertCancellationStopsAfterCamera(round: 1, updates: true)
-  }
-
   func testUpdatesCancellationDuringLaterPollStopsRemainingPermissions() async {
-    await assertCancellationStopsAfterCamera(round: 2, updates: true)
+    await assertCancellationStopsAfterCamera(round: 2)
   }
 
   func testThrowingUpdatesCancellationDiscardsAnOutstandingCheck() async {
@@ -53,36 +45,26 @@ final class PermissionStatusObserverCancellationTests: XCTestCase {
   }
 
   func testCancellationDuringOptionsStopsStatusDispatch() async {
-    for updates in [true, false] {
-      let trace = CheckTrace()
-      let checker = RecordingStatusChecker(trace: trace)
-      let options: @Sendable (PermissionType) -> PermissionOptions = { type in
-        trace.recordOptions(type)
-        withUnsafeCurrentTask { $0?.cancel() }
-        return .none
-      }
-
-      if updates {
-        var iterator = PermissionStatusObserver.updates(
-          for: [.camera, .microphone], using: checker, options: options
-        ).makeAsyncIterator()
-        let result = await iterator.next()
-        XCTAssertNil(result)
-      } else {
-        var iterator = PermissionStatusObserver.changes(
-          for: [.camera, .microphone], using: checker, options: options
-        ).makeAsyncIterator()
-        let result = await iterator.next()
-        XCTAssertNil(result)
-      }
-
-      XCTAssertEqual(trace.optionTypes, [.camera])
-      XCTAssertTrue(trace.checkedTypes.isEmpty)
+    let trace = CheckTrace()
+    let checker = RecordingStatusChecker(trace: trace)
+    let options: @Sendable (PermissionType) -> PermissionOptions = { type in
+      trace.recordOptions(type)
+      withUnsafeCurrentTask { $0?.cancel() }
+      return .none
     }
+
+    var iterator = PermissionStatusObserver.updates(
+      for: [.camera, .microphone], using: checker, options: options
+    ).makeAsyncIterator()
+    let result = await iterator.next()
+
+    XCTAssertNil(result)
+    XCTAssertEqual(trace.optionTypes, [.camera])
+    XCTAssertTrue(trace.checkedTypes.isEmpty)
   }
 
   private func assertCancellationStopsAfterCamera(
-    round: Int, updates: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    round: Int, file: StaticString = #filePath, line: UInt = #line
   ) async {
     let started = expectation(description: "camera check is suspended")
     let released = expectation(description: "producer releases its checker")
@@ -94,20 +76,11 @@ final class PermissionStatusObserverCancellationTests: XCTestCase {
         trace.recordOptions(type)
         return type.defaultOptions
       }
-      if updates {
-        for await update in PermissionStatusObserver.updates(
-          for: [.camera, .microphone], using: checker,
-          pollingInterval: .milliseconds(250), options: options
-        ) {
-          trace.recordDelivery(update.type)
-        }
-      } else {
-        for await change in PermissionStatusObserver.changes(
-          for: [.camera, .microphone], using: checker,
-          pollingInterval: .milliseconds(250), options: options
-        ) {
-          trace.recordDelivery(change.type)
-        }
+      for await update in PermissionStatusObserver.updates(
+        for: [.camera, .microphone], using: checker,
+        pollingInterval: .milliseconds(250), options: options
+      ) {
+        trace.recordDelivery(update.type)
       }
     }
 
@@ -127,7 +100,7 @@ final class PermissionStatusObserverCancellationTests: XCTestCase {
     XCTAssertEqual(trace.checkedTypes, expected, file: file, line: line)
     XCTAssertEqual(trace.optionTypes, expected, file: file, line: line)
     // Earlier samples may still be buffered when cancellation reaches the consumer.
-    let earlierSamples: [PermissionType] = updates && round == 2 ? [.camera, .microphone] : []
+    let earlierSamples: [PermissionType] = round == 2 ? [.camera, .microphone] : []
     let delivered = trace.deliveredTypes
     XCTAssertEqual(delivered, Array(earlierSamples.prefix(delivered.count)), file: file, line: line)
   }

@@ -12,11 +12,17 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
   }
 
   func testUpdatesFinishImmediatelyForEmptyTypes() async {
+    let checker = SequenceChecker(sequences: [:])
     var iterator = PermissionStatusObserver.updates(
-      for: [], using: SequenceChecker(sequences: [:])
+      for: [], using: checker
     ).makeAsyncIterator()
     let update = await iterator.next()
     XCTAssertNil(update)
+
+    let termination = await collectTermination(
+      PermissionStatusObserver.throwingUpdates(for: [], using: checker))
+    XCTAssertTrue(termination.events.isEmpty)
+    XCTAssertNil(termination.errorCode)
   }
 
   func testUpdatesReturnAnInitialFailure() async {
@@ -94,24 +100,6 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
     XCTAssertTrue(checker.observedOptions(for: .contacts).isEmpty)
   }
 
-  func testMalformedProviderResultStopsChangesWithoutReplacingTheLastValidResult() async throws {
-    let checker = SequenceChecker(sequences: [
-      .camera: [.supported(.granted), .supported(.denied), try malformedResult()]
-    ])
-    let stream = PermissionStatusObserver.changes(
-      for: [.camera], using: checker, pollingInterval: .milliseconds(250))
-
-    let changes = await collect(stream, count: 2)
-
-    XCTAssertEqual(
-      changes,
-      [
-        .init(
-          type: .camera, previousResult: .supported(.granted), currentResult: .supported(.denied))
-      ])
-    XCTAssertEqual(checker.observedOptions(for: .camera).count, 3)
-  }
-
   func testUpdatesRejectTheWholeListBeforePollingWhenAnAutomationTargetIsInvalid() async {
     let valid = PermissionType.automation(targetApplication: "com.example.Keyboard")
     let invalid = PermissionType.automation(targetApplication: "com.example.\u{212A}eyboard")
@@ -133,7 +121,7 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
     XCTAssertTrue(checker.observedOptions(for: valid).isEmpty)
   }
 
-  func testChangesRejectConflictingDescriptorMetadataBeforePolling() async throws {
+  func testUpdatesRejectConflictingDescriptorMetadataBeforePolling() async throws {
     let id = "com.example.status"
     let permission = PermissionType.custom(
       try CustomPermission(
@@ -148,22 +136,18 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
           supportsStatusCheck: true, supportsRequest: false, systemSettingsURL: nil,
           requiresRelaunch: false)))
     let types = [permission, conflicting]
-    let interval = Duration.milliseconds(250)
     let checker = SequenceChecker(
       sequences: [permission: [.supported(.denied), .supported(.granted)]])
     let options: @Sendable (PermissionType) -> PermissionOptions = { _ in
       XCTFail("Conflicting descriptor metadata must not invoke the options provider")
       return .none
     }
-    let changes = await collect(
-      PermissionStatusObserver.changes(
-        for: types, using: checker, pollingInterval: interval, options: options),
-      count: 1)
+    let updates = await collect(
+      PermissionStatusObserver.updates(for: types, using: checker, options: options), count: 1)
     let termination = await collectTermination(
-      PermissionStatusObserver.throwingChanges(
-        for: types, using: checker, pollingInterval: interval, options: options))
+      PermissionStatusObserver.throwingUpdates(for: types, using: checker, options: options))
 
-    XCTAssertTrue(changes.isEmpty)
+    XCTAssertTrue(updates.isEmpty)
     XCTAssertTrue(termination.events.isEmpty)
     XCTAssertEqual(termination.errorCode, "inconsistentMetadata")
     XCTAssertTrue(checker.observedOptions(for: permission).isEmpty)
@@ -205,30 +189,26 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
     XCTAssertTrue(checker.observedOptions(for: .contacts).isEmpty)
   }
 
-  func testThrowingChangesKeepNewestBufferedTransitionBeforeResultError() async throws {
-    let checked = expectation(description: "invalid check starts after two transitions")
+  func testThrowingUpdatesKeepNewestBufferedSampleBeforeResultError() async throws {
+    let checked = expectation(description: "invalid check starts after three samples")
     let checker = SequenceChecker(
       sequences: [
         .photos: [
-          .supported(.granted), .supported(.denied), .supported(.granted), try malformedResult(),
+          .supported(.notDetermined), .supported(.denied), .supported(.granted),
+          try malformedResult(),
         ]
       ],
       onCheck: { _, count in
         if count == 4 { checked.fulfill() }
       })
-    let stream = PermissionStatusObserver.throwingChanges(
+    let stream = PermissionStatusObserver.throwingUpdates(
       for: [.photos, .photos], using: checker, pollingInterval: .milliseconds(10),
       options: { _ in .photos(.addOnly) })
 
     await fulfillment(of: [checked], timeout: 2)
     let result = await collectTermination(stream)
 
-    XCTAssertEqual(
-      result.events,
-      [
-        .init(
-          type: .photos, previousResult: .supported(.denied), currentResult: .supported(.granted))
-      ])
+    XCTAssertEqual(result.events, [.init(type: .photos, result: .supported(.granted))])
     XCTAssertEqual(result.errorCode, "invalidResult")
     XCTAssertEqual(
       checker.observedOptions(for: .photos), Array(repeating: .photos(.addOnly), count: 4))
@@ -301,104 +281,18 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
     XCTAssertTrue(checker.observedOptions(for: .camera).isEmpty)
   }
 
-  func testChangesStillSkipInitialAndRepeatedSamples() async {
-    let checker = SequenceChecker(sequences: [
-      .camera: [
-        .supported(.denied), .supported(.denied), .supported(.granted),
-        .supported(.granted), .supported(.denied),
-      ]
-    ])
+  func testUpdatesDeliverInitialRepeatedAndChangedSamplesAtClampedInterval() async {
+    let results: [PermissionOperationResult<PermissionStatus>] = [
+      .supported(.denied), .supported(.denied), .supported(.granted),
+    ]
+    let checker = SequenceChecker(sequences: [.camera: results])
     let started = ContinuousClock.now
-    let stream = PermissionStatusObserver.changes(
+    let stream = PermissionStatusObserver.updates(
       for: [.camera], using: checker, pollingInterval: .milliseconds(10))
-    let changes = await collect(stream, count: 2)
-    XCTAssertGreaterThanOrEqual(started.duration(to: .now), .seconds(1))
+    let updates = await collect(stream, count: results.count)
 
-    XCTAssertEqual(
-      changes,
-      [
-        .init(
-          type: .camera, previousResult: .supported(.denied), currentResult: .supported(.granted)),
-        .init(
-          type: .camera, previousResult: .supported(.granted), currentResult: .supported(.denied)),
-      ])
-  }
-
-  func testStreamFinishesImmediatelyForEmptyTypes() async {
-    let stream = PermissionStatusObserver.changes(
-      for: [],
-      using: SequenceChecker(sequences: [:])
-    )
-
-    var iterator = stream.makeAsyncIterator()
-    let change = await iterator.next()
-    XCTAssertNil(change)
-  }
-
-  func testStreamUsesCustomOptions() async {
-    let checker = SequenceChecker(
-      sequences: [
-        .photos: [.supported(.denied), .supported(.granted)]
-      ]
-    )
-    let stream = PermissionStatusObserver.changes(
-      for: [.photos],
-      using: checker,
-      pollingInterval: .milliseconds(10),
-      options: { type in
-        type == .photos ? .photos(.addOnly) : .none
-      }
-    )
-
-    let exp = expectation(description: "received change")
-    let task = Task {
-      for await change in stream where change.type == .photos {
-        XCTAssertEqual(change.previousResult, .supported(.denied))
-        XCTAssertEqual(change.currentResult, .supported(.granted))
-        exp.fulfill()
-        break
-      }
-    }
-
-    await fulfillment(of: [exp], timeout: 1.0)
-    task.cancel()
-    let options = checker.observedOptions(for: .photos)
-    XCTAssertGreaterThanOrEqual(options.count, 2)
-    XCTAssertTrue(options.allSatisfy { $0 == .photos(.addOnly) })
-  }
-
-  func testStreamUsesPermissionDefaultOptionsWhenProviderIsOmitted() async {
-    let checker = SequenceChecker(
-      sequences: [
-        .photos: [.supported(.denied), .supported(.granted)],
-        .notifications: [.supported(.notDetermined), .supported(.granted)],
-      ]
-    )
-    let stream = PermissionStatusObserver.changes(
-      for: [.photos, .notifications],
-      using: checker,
-      pollingInterval: .milliseconds(10)
-    )
-
-    let exp = expectation(description: "received changes")
-    exp.expectedFulfillmentCount = 2
-    let task = Task {
-      var received: Set<PermissionType> = []
-      for await change in stream {
-        received.insert(change.type)
-        exp.fulfill()
-        if received.count == 2 { break }
-      }
-    }
-
-    await fulfillment(of: [exp], timeout: 1.0)
-    task.cancel()
-
-    XCTAssertGreaterThanOrEqual(checker.observedOptions(for: .photos).count, 2)
-    XCTAssertGreaterThanOrEqual(checker.observedOptions(for: .notifications).count, 2)
-    XCTAssertTrue(checker.observedOptions(for: .photos).allSatisfy { $0 == .photos(.default) })
-    XCTAssertTrue(
-      checker.observedOptions(for: .notifications).allSatisfy { $0 == .notifications(.default) })
+    XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(500))
+    XCTAssertEqual(updates, results.map { .init(type: .camera, result: $0) })
   }
 
   private func malformedResult() throws -> PermissionOperationResult<PermissionStatus> {

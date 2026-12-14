@@ -1,11 +1,10 @@
 import Foundation
 
-/// Polls permission status and emits samples or changes using only status-checking capability.
+/// Polls permission status using only status-checking capability.
 /// Rust validates the full descriptor list before polling. Invalid lists finish without
 /// invoking the options or status providers.
-/// Rust validates each result and compares it with the previous poll for that permission.
-/// A rejected result stops polling. The streams deliver any valid events already
-/// buffered before finishing. `throwingUpdates` and `throwingChanges` surface the error.
+/// Rust validates each result. A rejected result stops polling. The streams deliver
+/// buffered valid samples before finishing. `throwingUpdates` surfaces the error.
 public enum PermissionStatusObserver {
   /// A single status-check result, including initial and unchanged samples.
   public struct Update: Sendable, Equatable, Hashable {
@@ -18,27 +17,6 @@ public enum PermissionStatusObserver {
     public init(type: PermissionType, result: PermissionOperationResult<PermissionStatus>) {
       self.type = type
       self.result = result
-    }
-  }
-
-  /// A single change event emitted by the observer.
-  public struct Change: Sendable, Equatable, Hashable {
-    /// Permission type that changed.
-    public let type: PermissionType
-    /// Previously observed status-check result.
-    public let previousResult: PermissionOperationResult<PermissionStatus>
-    /// Newly observed status-check result.
-    public let currentResult: PermissionOperationResult<PermissionStatus>
-
-    /// Creates a change event.
-    public init(
-      type: PermissionType,
-      previousResult: PermissionOperationResult<PermissionStatus>,
-      currentResult: PermissionOperationResult<PermissionStatus>
-    ) {
-      self.type = type
-      self.previousResult = previousResult
-      self.currentResult = currentResult
     }
   }
 
@@ -56,9 +34,20 @@ public enum PermissionStatusObserver {
     pollingInterval: Duration = .seconds(2),
     options: (@Sendable (PermissionType) -> PermissionOptions)? = nil
   ) -> AsyncStream<Update> {
-    observe(
-      for: types, using: checker, pollingInterval: pollingInterval,
-      options: options, event: makeUpdate)
+    guard let observation = try? prepare(types) else {
+      return AsyncStream { $0.finish() }
+    }
+
+    let (stream, continuation) = AsyncStream<Update>.makeStream(
+      bufferingPolicy: .bufferingNewest(observation.types.count))
+    let task = Task {
+      defer { continuation.finish() }
+      try? await poll(
+        observation, using: checker, pollingInterval: pollingInterval, options: options
+      ) { continuation.yield($0) }
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
   }
 
   /// Builds a sample stream that throws `PermissionContractError` when Rust rejects
@@ -71,98 +60,9 @@ public enum PermissionStatusObserver {
     pollingInterval: Duration = .seconds(2),
     options: (@Sendable (PermissionType) -> PermissionOptions)? = nil
   ) -> AsyncThrowingStream<Update, any Error> {
-    observeThrowing(
-      for: types, using: checker, pollingInterval: pollingInterval,
-      options: options, event: makeUpdate)
-  }
-
-  /// Builds a stream of differences between consecutive polls, skipping initial samples.
-  ///
-  /// The buffer keeps only the newest events, up to the number of unique requested types.
-  /// A slow consumer can miss changes, and `previousResult` describes the preceding poll,
-  /// not necessarily the last delivered event. Use `updates` to converge on current status.
-  ///
-  /// When `options` is omitted, each type uses the default for the checker's platform.
-  /// Polling intervals below 250 milliseconds are clamped to 250 milliseconds.
-  /// Consumer cancellation stops subsequent checks. A pending provider check can finish
-  /// if it does not cooperate with cancellation; its result is then discarded.
-  public static func changes(
-    for types: [PermissionType],
-    using checker: any PermissionStatusChecking,
-    pollingInterval: Duration = .seconds(2),
-    options: (@Sendable (PermissionType) -> PermissionOptions)? = nil
-  ) -> AsyncStream<Change> {
-    observe(
-      for: types, using: checker, pollingInterval: pollingInterval,
-      options: options, event: makeChange)
-  }
-
-  /// Builds a change stream that throws `PermissionContractError` when Rust rejects
-  /// a descriptor or provider result. Buffered valid changes are delivered before an error.
-  ///
-  /// Transition filtering, buffering, default options and cancellation follow `changes`.
-  public static func throwingChanges(
-    for types: [PermissionType],
-    using checker: any PermissionStatusChecking,
-    pollingInterval: Duration = .seconds(2),
-    options: (@Sendable (PermissionType) -> PermissionOptions)? = nil
-  ) -> AsyncThrowingStream<Change, any Error> {
-    observeThrowing(
-      for: types, using: checker, pollingInterval: pollingInterval,
-      options: options, event: makeChange)
-  }
-
-  private typealias EventProvider<Event> =
-    @Sendable (
-      PermissionType, PermissionOperationResult<PermissionStatus>?,
-      PermissionOperationResult<PermissionStatus>
-    ) -> Event?
-
-  private static let makeUpdate: EventProvider<Update> = { type, _, result in
-    Update(type: type, result: result)
-  }
-
-  private static let makeChange: EventProvider<Change> = { type, previous, result in
-    guard let previous else { return nil }
-    return Change(type: type, previousResult: previous, currentResult: result)
-  }
-
-  private static func observe<Event: Sendable>(
-    for types: [PermissionType],
-    using checker: any PermissionStatusChecking,
-    pollingInterval: Duration,
-    options: (@Sendable (PermissionType) -> PermissionOptions)?,
-    event: @escaping EventProvider<Event>
-  ) -> AsyncStream<Event> {
-    guard let observation = try? PermissionStatusObservation.prepare(types) else {
-      return AsyncStream { continuation in
-        continuation.finish()
-      }
-    }
-
-    let (stream, continuation) = AsyncStream<Event>.makeStream(
-      bufferingPolicy: .bufferingNewest(observation.types.count))
-    let task = Task {
-      defer { continuation.finish() }
-      try? await poll(
-        observation, using: checker, pollingInterval: pollingInterval,
-        options: options, event: event
-      ) { continuation.yield($0) }
-    }
-    continuation.onTermination = { _ in task.cancel() }
-    return stream
-  }
-
-  private static func observeThrowing<Event: Sendable>(
-    for types: [PermissionType],
-    using checker: any PermissionStatusChecking,
-    pollingInterval: Duration,
-    options: (@Sendable (PermissionType) -> PermissionOptions)?,
-    event: @escaping EventProvider<Event>
-  ) -> AsyncThrowingStream<Event, any Error> {
-    let observation: PermissionStatusObservation.Prepared?
+    let observation: Observation?
     do {
-      observation = try PermissionStatusObservation.prepare(types)
+      observation = try prepare(types)
     } catch {
       return AsyncThrowingStream { $0.finish(throwing: error) }
     }
@@ -170,13 +70,12 @@ public enum PermissionStatusObserver {
       return AsyncThrowingStream { $0.finish() }
     }
 
-    let (stream, continuation) = AsyncThrowingStream<Event, any Error>.makeStream(
+    let (stream, continuation) = AsyncThrowingStream<Update, any Error>.makeStream(
       bufferingPolicy: .bufferingNewest(observation.types.count))
     let task = Task {
       do {
         try await poll(
-          observation, using: checker, pollingInterval: pollingInterval,
-          options: options, event: event
+          observation, using: checker, pollingInterval: pollingInterval, options: options
         ) { continuation.yield($0) }
         continuation.finish()
       } catch {
@@ -187,15 +86,21 @@ public enum PermissionStatusObserver {
     return stream
   }
 
-  private static func poll<Event: Sendable>(
-    _ observation: PermissionStatusObservation.Prepared,
+  private typealias Observation = (state: PermissionState, types: [PermissionType])
+
+  private static func prepare(_ types: [PermissionType]) throws -> Observation? {
+    guard !types.isEmpty, !Task.isCancelled else { return nil }
+    return try PermissionState.trackingObservations(types)
+  }
+
+  private static func poll(
+    _ observation: Observation,
     using checker: any PermissionStatusChecking,
     pollingInterval: Duration,
     options: (@Sendable (PermissionType) -> PermissionOptions)?,
-    event: EventProvider<Event>,
-    emit: @Sendable (Event) -> Void
+    emit: @Sendable (Update) -> Void
   ) async throws {
-    let interval = PermissionStatusObservation.clampedInterval(pollingInterval)
+    let interval = max(.milliseconds(250), pollingInterval)
 
     while !Task.isCancelled {
       for (index, type) in observation.types.enumerated() {
@@ -209,26 +114,10 @@ public enum PermissionStatusObserver {
           result = await checker.status(for: type)
         }
         guard !Task.isCancelled else { return }
-        let previous = try observation.state.recordTransition(at: index, result: result)
-        if let value = event(type, previous, result) {
-          emit(value)
-        }
+        _ = try observation.state.recordTransition(at: index, result: result)
+        emit(Update(type: type, result: result))
       }
       try? await Task.sleep(for: interval)
     }
-  }
-}
-
-private enum PermissionStatusObservation {
-  typealias Prepared = (state: PermissionState, types: [PermissionType])
-
-  static func prepare(_ types: [PermissionType]) throws -> Prepared? {
-    guard !types.isEmpty, !Task.isCancelled else { return nil }
-    return try PermissionState.trackingObservations(types)
-  }
-
-  static func clampedInterval(_ interval: Duration) -> Duration {
-    let minimum: Duration = .milliseconds(250)
-    return interval < minimum ? minimum : interval
   }
 }

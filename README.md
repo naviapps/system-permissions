@@ -218,11 +218,10 @@ Use `PermissionType.decodeJSON(_:)` for external UTF-8 JSON to validate the orig
 object, including duplicate keys and nested object shapes. Its `Codable`
 conformance supports embedding permission descriptors in host serialization.
 
-The observation streams buffer the newest events up to the number of unique
-permissions. For a current-status view, use `updates` or `throwingUpdates`.
-Each poll repeats stable samples. For best-effort transitions, use `changes`
-or `throwingChanges`. A slow consumer can miss events, and the previous
-result describes the preceding poll.
+`updates` and `throwingUpdates` emit initial and repeated status samples. The
+buffer retains the newest samples up to the number of unique permissions. A
+slow consumer can miss samples. Hosts can compare delivered samples by permission
+when they need to react to a change.
 
 ```swift
 func statusUpdates(
@@ -236,17 +235,12 @@ Observation cancellation stops subsequent checks and discards an outstanding
 check's result. An uncooperative status provider may finish that check before the
 producer releases it.
 
-Before polling, Rust validates the entire descriptor list and deduplicates it in
-first-occurrence order. Rejected descriptors stop observation before either provider runs.
-Rust validates each provider result, remembers the preceding sample per
-permission, and identifies changes. The stream adapter schedules polling
-and delivers events. An observer's sample history is independent of admitted
-work and stored statuses.
-A rejected result stops polling and the stream delivers any buffered valid events.
-`throwingUpdates` and `throwingChanges` then report the `PermissionContractError`
-to a `for try await` consumer. `updates` and `changes` finish normally after the
-buffered delivery. Supported, unsupported, and failed OS observations remain
-values in all four streams.
+Rust validates the entire descriptor list before polling, deduplicates it in
+first-occurrence order, and validates each provider result. Polling leaves
+admitted work and stored statuses intact. A rejected result stops polling after
+buffered valid samples are delivered. `throwingUpdates` then reports the
+`PermissionContractError`, while `updates` finishes normally. Supported,
+unsupported and failed OS observations are sample values in both streams.
 
 ```swift
 @MainActor
