@@ -23,10 +23,11 @@ final class PermissionCheckingTests: XCTestCase {
 
   func testInteractiveOverloadsUseDefaultOptions() async throws {
     let checker = RecordingPermissionChecker()
+    let permissionChecker: any PermissionChecking = checker
 
-    _ = await checker.requestAccess(for: .notifications)
-    _ = await checker.requestAccess(for: .photos)
-    _ = await checker.requestAccess(for: .camera)
+    _ = await permissionChecker.requestAccess(for: .notifications)
+    _ = await permissionChecker.requestAccess(for: .photos)
+    _ = await permissionChecker.requestAccess(for: .camera)
 
     XCTAssertEqual(
       checker.permissionOptions,
@@ -37,7 +38,7 @@ final class PermissionCheckingTests: XCTestCase {
       ]
     )
 
-    let settings = try await checker.openSystemSettings(for: .notifications)
+    let settings = try await permissionChecker.openSystemSettings(for: .notifications)
     XCTAssertEqual(settings, .supported(true))
     XCTAssertEqual(checker.settingsOptions, [.notifications(.default)])
   }

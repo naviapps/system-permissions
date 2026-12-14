@@ -24,6 +24,10 @@ public protocol PermissionChecking: PermissionStatusChecking {
   /// Validates a Settings request before invoking effects and throws when cancelled.
   func openSystemSettings(for type: PermissionType, options: PermissionOptions) async throws
     -> PermissionOperationResult<Bool>
+
+  /// Opens Settings using the default options for this platform.
+  func openSystemSettings(for type: PermissionType) async throws
+    -> PermissionOperationResult<Bool>
 }
 
 extension PermissionStatusChecking {

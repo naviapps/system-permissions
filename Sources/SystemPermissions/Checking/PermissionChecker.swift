@@ -41,13 +41,26 @@ public struct PermissionChecker: PermissionChecking {
   public func openSystemSettings(for type: PermissionType, options: PermissionOptions) async throws
     -> PermissionOperationResult<Bool>
   {
+    try await openSettings(for: type, options: options)
+  }
+
+  /// Opens the default Settings destination selected during admission.
+  public func openSystemSettings(for type: PermissionType) async throws
+    -> PermissionOperationResult<Bool>
+  {
+    try await openSettings(for: type, options: nil)
+  }
+
+  private func openSettings(for type: PermissionType, options: PermissionOptions?) async throws
+    -> PermissionOperationResult<Bool>
+  {
     try Task.checkCancellation()
-    let admission = try NativePermissions.call(
-      [
-        "op": "admitSettings", "platform": platform.rawValue,
-        "permission": type.descriptor,
-        "options": options,
-      ], as: SettingsAdmission.self)
+    var input: [String: any Encodable] = [
+      "op": "admitSettings", "platform": platform.rawValue,
+      "permission": type.descriptor,
+    ]
+    if let options { input["options"] = options }
+    let admission = try NativePermissions.call(input, as: SettingsAdmission.self)
     try Task.checkCancellation()
     if let result = admission.result { return result }
     guard let url = admission.capability?.systemSettingsURL else {

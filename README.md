@@ -199,8 +199,8 @@ supports both observation and interactive workflows.
 For an explicit Settings action, use `try await checker.openSystemSettings(for: .camera)`
 for the platform defaults. Custom `PermissionChecking` conformers implement
 `openSystemSettings(for:options:) async throws`, which callers can also use to
-pass explicit options. `PermissionChecker` validates the request through Rust
-before opening the selected destination. It returns
+pass explicit options. `PermissionChecker` resolves and validates the destination
+in one Rust admission before opening it. It returns
 `.failed(.invalidOptions)` for incompatible options, `.unsupported` when the
 platform has no destination, and `.supported(true)` when the effect opens it.
 Contract failures and task cancellation throw. Cancellation observed before
