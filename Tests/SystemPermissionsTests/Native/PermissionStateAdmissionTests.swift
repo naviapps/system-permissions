@@ -31,11 +31,12 @@ final class PermissionStateAdmissionTests: XCTestCase {
     let admission = try state.admitScoped(.camera, options: .none, kind: .refresh, cancelled: false)
     XCTAssertEqual(admission.kind, .stored)
     let token = try XCTUnwrap(admission.token)
-    let changes = try state.applyChanges([(.camera, token, .supported(.limited))])
+    let changes = try state.complete([token], observations: [.supported(.limited)])
     XCTAssertEqual(changes.map(\.index), [1])
     XCTAssertEqual(changes.map(\.result), [.supported(.limited)])
-    XCTAssertTrue(try state.applyChanges([(.camera, token, .supported(.limited))]).isEmpty)
-    XCTAssertEqual(try state.finish([token]), 1)
-    XCTAssertTrue(try state.applyChanges([(.camera, token, .supported(.denied))]).isEmpty)
+    XCTAssertTrue(try state.complete([token], observations: [.supported(.denied)]).isEmpty)
+    let refresh = try state.admitScoped(.camera, options: .none, kind: .refresh, cancelled: false)
+    let nextToken = try XCTUnwrap(refresh.token)
+    XCTAssertTrue(try state.complete([nextToken], observations: [.supported(.limited)]).isEmpty)
   }
 }

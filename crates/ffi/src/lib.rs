@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod platform;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 9u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 10u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn system_permissions_store_free(store: *mut SystemPermiss
 ///   `{kind:"stored",token:uint64}`.
 /// - `admitScopedPermission` takes the same inputs and adds the canonical tracked
 ///   `permission` for `isolated` and `stored` admissions.
-/// - `admitAllRefreshes` returns `[{permission,token:uint64}]` in tracking order.
+/// - `admitAllRefreshes` returns `[{index,token:uint64}]` in tracking order.
 /// - `finish {token:uint64}` returns `{finished:bool}`.
 /// - `apply {updates:[{permission,token,result}],cancelled:bool}` returns
 ///   `{changed,accepted}`.
@@ -320,19 +320,60 @@ pub unsafe extern "C" fn system_permissions_store_finish_many(
 ) -> *mut SystemPermissionsResult {
     contained(|| {
         let store = unsafe { SystemPermissionsStore::borrow(store)? };
-        if count > MAX_PERMISSIONS {
-            return Err(Error::LimitExceeded);
-        }
-        let tokens = if count == 0 {
-            &[]
-        } else {
-            if tokens.is_null() || !tokens.is_aligned() {
-                return Err(Error::InvalidBuffer);
-            }
-            unsafe { std::slice::from_raw_parts(tokens, count) }
-        };
+        let tokens = unsafe { token_input(tokens, count)? };
         encode(store.lock()?.finish_many(tokens)?)
     })
+}
+
+/// Retires the caller's reservations and returns the changed results in tracking order.
+/// `data` is a JSON array of results or nulls in the same order as `tokens`. A null
+/// item retires its reservation without publishing. Zero-length data abandons all
+/// listed reservations without publishing, including after task cancellation.
+/// Invalid result bytes or counts retire the listed reservations without publishing.
+/// An invalid token list leaves the store unchanged. Stale tokens do nothing.
+///
+/// # Safety
+/// Store is live throughout the call. Tokens belong to this store and point to count
+/// readable, aligned uint64_t values unless count is zero. For a nonzero len, data
+/// points to len readable bytes. The returned result is owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn system_permissions_store_complete(
+    store: *mut SystemPermissionsStore,
+    tokens: *const u64,
+    count: usize,
+    data: *const u8,
+    len: usize,
+) -> *mut SystemPermissionsResult {
+    contained(|| {
+        let store = unsafe { SystemPermissionsStore::borrow(store)? };
+        let tokens = unsafe { token_input(tokens, count)? };
+        let results = if len == 0 {
+            Ok(None)
+        } else {
+            unsafe { input(data, len) }.and_then(decode).map(Some)
+        };
+        let mut store = store.lock()?;
+        match results {
+            Ok(results) => encode(store.complete_reservations(tokens, results)?),
+            Err(error) => {
+                store.complete_reservations(tokens, None)?;
+                Err(error)
+            }
+        }
+    })
+}
+
+unsafe fn token_input<'a>(tokens: *const u64, count: usize) -> Result<&'a [u64], Error> {
+    if count > MAX_PERMISSIONS {
+        return Err(Error::LimitExceeded);
+    }
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if tokens.is_null() || !tokens.is_aligned() {
+        return Err(Error::InvalidBuffer);
+    }
+    Ok(unsafe { std::slice::from_raw_parts(tokens, count) })
 }
 
 #[cfg(test)]

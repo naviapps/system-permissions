@@ -135,12 +135,15 @@ final class SystemPermissionsStoreConcurrencyTests: XCTestCase {
   func testRefreshAllDoesNotOverwriteNewerRequestWhileAnotherPermissionIsPending() async throws {
     let checker = GatedPermissionChecker()
     let store = try SystemPermissionsStore(
-      trackedTypes: [.camera, .microphone],
+      trackedTypes: [.microphone, .camera, .microphone, .screenRecording],
       permissionChecker: checker
     )
+    XCTAssertEqual(store.trackedTypes, [.microphone, .camera, .screenRecording])
     let refresh = Task { try await store.refreshAll() }
     await checker.waitForStatusRequest(.camera)
     await checker.waitForStatusRequest(.microphone)
+    await checker.waitForStatusRequest(.screenRecording)
+    await checker.finishStatus(.screenRecording, with: .restricted)
     await checker.finishStatus(.camera, with: .granted)
 
     // Allow the batch to receive camera while the microphone request remains gated.
@@ -151,8 +154,11 @@ final class SystemPermissionsStoreConcurrencyTests: XCTestCase {
 
     let results = try await refresh.value
     XCTAssertEqual(store.status(for: .camera), .supported(.denied))
+    XCTAssertEqual(store.status(for: .microphone), .supported(.granted))
+    XCTAssertEqual(store.status(for: .screenRecording), .supported(.restricted))
     XCTAssertEqual(results[.camera], .supported(.denied))
     XCTAssertEqual(results[.microphone], .supported(.granted))
+    XCTAssertEqual(results[.screenRecording], .supported(.restricted))
   }
 }
 

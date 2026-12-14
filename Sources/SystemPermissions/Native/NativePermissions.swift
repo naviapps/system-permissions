@@ -97,7 +97,7 @@ package final class PermissionState {
     package let result: PermissionOperationResult<PermissionStatus>
   }
   package struct RefreshAdmission: Decodable {
-    package let permission: PermissionDescriptor
+    package let index: Int
     package let token: UInt64
   }
   package struct ScopedAdmission: Decodable {
@@ -110,11 +110,6 @@ package final class PermissionState {
   package enum OperationKind: String {
     case refresh
     case request
-  }
-  private struct Update: Encodable {
-    let permission: PermissionDescriptor
-    let token: UInt64
-    let result: PermissionOperationResult<PermissionStatus>
   }
 
   package static func tracking(_ types: [PermissionType]) throws
@@ -140,22 +135,28 @@ package final class PermissionState {
     try call(["op": "admitAllRefreshes"])
   }
 
-  @discardableResult
-  package func finish(_ tokens: [UInt64]) throws -> Int {
-    guard !tokens.isEmpty else { return 0 }
-    return try tokens.withUnsafeBufferPointer { buffer in
-      try NativePermissions.decode(
-        system_permissions_store_finish_many(owner, buffer.baseAddress, buffer.count), as: Int.self)
+  package func complete(
+    _ tokens: [UInt64], observations: [PermissionOperationResult<PermissionStatus>?]?
+  ) throws -> [ResultChange] {
+    let data: Data
+    do {
+      data = try observations.map { try JSONEncoder().encode($0) } ?? Data()
+    } catch {
+      _ = try complete(tokens, data: Data())
+      throw error
     }
+    return try complete(tokens, data: data)
   }
 
-  package func applyChanges(
-    _ updates: [(PermissionType, UInt64, PermissionOperationResult<PermissionStatus>)]
-  ) throws -> [ResultChange] {
-    let values = updates.map { type, token, result in
-      Update(permission: type.descriptor, token: token, result: result)
+  private func complete(_ tokens: [UInt64], data: Data) throws -> [ResultChange] {
+    try tokens.withUnsafeBufferPointer { claims in
+      try data.withUnsafeBytes { bytes in
+        try NativePermissions.decode(
+          system_permissions_store_complete(
+            owner, claims.baseAddress, claims.count, bytes.bindMemory(to: UInt8.self).baseAddress,
+            bytes.count), as: [ResultChange].self)
+      }
     }
-    return try call(["op": "applyChanges", "updates": values, "cancelled": false])
   }
 
   private func call<T: Decodable>(

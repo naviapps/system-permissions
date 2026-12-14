@@ -226,6 +226,26 @@ final class SystemPermissionsStoreTests: XCTestCase {
   }
 
   @MainActor
+  func testBatchNormalizesOnlyTheMalformedProviderResult() async throws {
+    let malformed = PermissionCapability(
+      supportsStatusCheck: false, supportsRequest: false,
+      systemSettingsURL: URL(string: "relative/path"), requiresRelaunch: false)
+    let permissions = RecordingPermissionChecker(statusResults: [
+      .camera: .supported(.granted), .microphone: .unsupported(malformed),
+    ])
+    let store = try SystemPermissionsStore(
+      trackedTypes: [.camera, .microphone], permissionChecker: permissions)
+
+    let batch = try await store.refreshAll()
+
+    XCTAssertEqual(batch[.camera], .supported(.granted))
+    XCTAssertEqual(batch[.microphone], .failed(.apiUnavailable))
+    XCTAssertEqual(store.status(for: .microphone), .failed(.apiUnavailable))
+    let refreshed = try await store.refresh(.camera)
+    XCTAssertEqual(refreshed, .supported(.granted))
+  }
+
+  @MainActor
   func testStateChangePublishesObjectWillChange() async throws {
     let permissions = RecordingPermissionChecker(requestResults: [
       .screenRecording: .failed(.apiUnavailable)
@@ -250,6 +270,7 @@ final class SystemPermissionsStoreTests: XCTestCase {
 @MainActor
 private final class RecordingPermissionChecker: PermissionChecking {
   let statuses: [PermissionType: PermissionStatus]
+  let statusResults: [PermissionType: PermissionOperationResult<PermissionStatus>]
   let requestResults: [PermissionType: PermissionOperationResult<PermissionStatus>]
 
   private(set) var statusCalls: [PermissionType] = []
@@ -259,9 +280,11 @@ private final class RecordingPermissionChecker: PermissionChecking {
 
   init(
     statuses: [PermissionType: PermissionStatus] = [:],
+    statusResults: [PermissionType: PermissionOperationResult<PermissionStatus>] = [:],
     requestResults: [PermissionType: PermissionOperationResult<PermissionStatus>] = [:]
   ) {
     self.statuses = statuses
+    self.statusResults = statusResults
     self.requestResults = requestResults
   }
 
@@ -270,7 +293,7 @@ private final class RecordingPermissionChecker: PermissionChecking {
   {
     statusCalls.append(type)
     statusOptions[type] = options
-    return .supported(statuses[type] ?? .denied)
+    return statusResults[type] ?? .supported(statuses[type] ?? .denied)
   }
 
   func requestAccess(for type: PermissionType, options: PermissionOptions) async
@@ -319,20 +342,23 @@ final class PermissionStoreBatchBudgetTests: XCTestCase {
   func testOversizedBatchReportsFailureWithoutPartialPublication() async throws {
     let capability = PermissionCapability(
       supportsStatusCheck: true, supportsRequest: false,
-      systemSettingsURL: URL(string: "x:" + String(repeating: "a", count: 950)),
+      systemSettingsURL: URL(string: "x:" + String(repeating: "a", count: 1000)),
       requiresRelaunch: false)
-    let types = try (0..<400).map { index in
+    let trackedCapability = PermissionCapability(
+      supportsStatusCheck: true, supportsRequest: false,
+      systemSettingsURL: nil, requiresRelaunch: false)
+    let types = try (0..<1024).map { index in
       PermissionType.custom(
         try CustomPermission(
-          identifier: "com.example." + String(repeating: "a", count: 950) + String(index),
-          capability: capability))
+          identifier: "com.example." + String(index), capability: trackedCapability))
     }
+    let statusResults = Dictionary(
+      uniqueKeysWithValues: types.map {
+        ($0, PermissionOperationResult<PermissionStatus>.unsupported(capability))
+      })
     let store = try SystemPermissionsStore(
       trackedTypes: types,
-      permissionChecker: PermissionChecker(
-        environment: .init(
-          status: { _, _ in .unsupported(capability) },
-          requestAccess: { _, _ in .supported(.unknown) }, openURL: { _ in false })))
+      permissionChecker: RecordingPermissionChecker(statusResults: statusResults))
     do {
       try await store.refreshAll()
       XCTFail("Oversized atomic updates must report failure")
@@ -340,7 +366,7 @@ final class PermissionStoreBatchBudgetTests: XCTestCase {
       XCTAssertEqual(error.code, "inputTooLarge")
     }
     XCTAssertEqual(store.status(for: types[0]), .supported(.unknown))
-    XCTAssertEqual(store.status(for: types[399]), .supported(.unknown))
+    XCTAssertEqual(store.status(for: types[1023]), .supported(.unknown))
     try await store.refresh(types[0])
     XCTAssertEqual(store.status(for: types[0]), .unsupported(capability))
   }

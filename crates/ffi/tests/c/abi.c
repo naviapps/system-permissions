@@ -129,6 +129,14 @@ static void test_contract(void) {
     const uint64_t complete[] = {UINT64_MAX, 1, 1};
     expect(system_permissions_store_finish_many(first, complete, 3), 0, "1");
     expect(store_call(first, "{\"op\":\"finish\",\"token\":1}"), 0, "{\"finished\":false}");
+    expect(store_call(first, "{\"op\":\"admitAllRefreshes\"}"), 0,
+           "[{\"index\":0,\"token\":2}]");
+    const uint64_t batch[] = {2};
+    const uint8_t observations[] = "[{\"kind\":\"supported\",\"value\":\"denied\"}]";
+    expect(system_permissions_store_complete(first, batch, 1, observations,
+                                             sizeof observations - 1),
+           0, "[{\"index\":0,\"result\":{\"kind\":\"supported\",\"value\":\"denied\"}}]");
+    expect(store_call(first, "{\"op\":\"finish\",\"token\":2}"), 0, "{\"finished\":false}");
     // Owned result views remain live across subsequent calls and store destruction.
     system_permissions_store_free(first);
     system_permissions_store_free(second);

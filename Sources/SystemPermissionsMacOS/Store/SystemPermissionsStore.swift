@@ -41,28 +41,31 @@ public final class SystemPermissionsStore: ObservableObject {
   >] {
     guard !Task.isCancelled else { return results }
     let admissions = try state.admitAllRefreshes()
-    return try await withAdmissions(admissions.map(\.token)) {
-      let requests = try admissions.map {
-        (try PermissionType(validatedDescriptor: $0.permission), $0.token)
-      }
-      return try await withThrowingTaskGroup(
-        of: (PermissionType, UInt64, PermissionOperationResult<PermissionStatus>)?.self
-      ) { group in
-        for (type, token) in requests {
-          let added = group.addTaskUnlessCancelled { [permissionChecker] in
-            guard !Task.isCancelled else { return nil }
-            let result = await permissionChecker.status(for: type)
-            guard !Task.isCancelled else { return nil }
-            return (type, token, result)
-          }
-          if !added { break }
-        }
-        var updates: [(PermissionType, UInt64, PermissionOperationResult<PermissionStatus>)] = []
-        for try await update in group { if let update { updates.append(update) } }
-        try apply(updates)
-        return results
-      }
+    let tokens = admissions.map(\.token)
+    guard admissions.allSatisfy({ trackedTypes.indices.contains($0.index) }) else {
+      _ = try state.complete(tokens, observations: nil)
+      throw PermissionContractError(code: "invalidResult", message: "Invalid tracked result index.")
     }
+    let observations = await withTaskGroup(
+      of: (Int, PermissionOperationResult<PermissionStatus>)?.self
+    ) { group in
+      for (position, admission) in admissions.enumerated() {
+        let type = trackedTypes[admission.index]
+        let added = group.addTaskUnlessCancelled { [permissionChecker] in
+          guard !Task.isCancelled else { return nil }
+          return (position, await permissionChecker.status(for: type))
+        }
+        if !added { break }
+      }
+      var observations = [PermissionOperationResult<PermissionStatus>?](
+        repeating: nil, count: tokens.count)
+      for await update in group {
+        if let (position, result) = update { observations[position] = result }
+      }
+      return observations
+    }
+    try complete(tokens, observations: observations)
+    return results
   }
 
   /// While a request for the stored scope is pending, returns the current value without checking.
@@ -119,60 +122,16 @@ public final class SystemPermissionsStore: ObservableObject {
       guard let token = admission.token else {
         throw PermissionContractError(code: "invalidResult", message: "Missing admission token.")
       }
-      return try await withAdmissions([token]) {
-        guard !Task.isCancelled else { return status(for: type) }
-        let result = await check()
-        try apply([(type, token, result)])
-        return status(for: type)
-      }
+      let result = Task.isCancelled ? nil : await check()
+      try complete([token], observations: [result])
+      return status(for: type)
     }
   }
 
-  private func withAdmissions<Value>(
-    _ tokens: [UInt64],
-    _ operation: @MainActor () async throws -> Value
-  ) async throws -> Value {
-    let outcome: Result<Value, any Error>
-    do {
-      outcome = .success(try await operation())
-    } catch {
-      outcome = .failure(error)
-    }
-    do {
-      try state.finish(tokens)
-    } catch {
-      if case .failure(let failure) = outcome {
-        throw Self.addCleanupContext(to: failure, cleanupFailure: error)
-      }
-      throw error
-    }
-    return try outcome.get()
-  }
-
-  private static func addCleanupContext(to failure: any Error, cleanupFailure: any Error)
-    -> any Error
-  {
-    guard let contract = failure as? PermissionContractError else {
-      return CleanupContextError(primary: failure, cleanupFailure: cleanupFailure)
-    }
-    return PermissionContractError(
-      code: contract.code,
-      message: (contract.message.map { $0 + " " } ?? "") + "Token cleanup failed: \(cleanupFailure)"
-    )
-  }
-
-  private struct CleanupContextError: Error, CustomStringConvertible {
-    let primary: any Error
-    let cleanupFailure: any Error
-
-    var description: String { "\(primary) Token cleanup failed: \(cleanupFailure)" }
-  }
-
-  private func apply(
-    _ updates: [(PermissionType, UInt64, PermissionOperationResult<PermissionStatus>)]
+  private func complete(
+    _ tokens: [UInt64], observations: [PermissionOperationResult<PermissionStatus>?]
   ) throws {
-    guard !Task.isCancelled, !updates.isEmpty else { return }
-    let changes = try state.applyChanges(updates.map { ($0.0, $0.1, $0.2.validatedForState()) })
+    let changes = try state.complete(tokens, observations: Task.isCancelled ? nil : observations)
     guard !changes.isEmpty else { return }
     guard changes.allSatisfy({ trackedTypes.indices.contains($0.index) }) else {
       throw PermissionContractError(code: "invalidResult", message: "Invalid tracked result index.")

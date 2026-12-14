@@ -284,7 +284,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 8. Ship the bindings, native library and C header
+The native contract uses ABI 10. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -313,15 +313,19 @@ isolated Photos add-only operations without reserving any stored work.
 `completeScoped` lets a single scoped operation commit, retire its token and
 read the stored result in one store call. Separate cleanup still applies when
 the provider throws before completion or Rust rejects the update.
-`admitAllRefreshes` reserves work for all tracked scopes in one call,
-skipping scopes with pending requests. A pending request suppresses a passive
-refresh without invoking its checker. A newer request supersedes earlier work.
-Finish every admitted token, including after cancellation, provider failure or a
-rejected commit. Swift retires each batch in one store scan through
-`system_permissions_store_finish_many` (`Store::finish_many` in Rust).
-Stale cleanup cannot retire a newer request. Cancellation does not revive
-earlier tokens or reverse an OS effect. Adapters retain their native task and
-thread scheduling.
+`admitAllRefreshes` reserves work for all tracked scopes in one call and returns
+their tracking indices and tokens. It skips scopes with pending requests. A
+newer request supersedes earlier work. Swift passes the original token list and
+its matching observations to `system_permissions_store_complete`. Rust retires
+the reservations and returns the changed results in the same transaction. A
+malformed capability becomes an API-unavailable observation for that scope.
+Malformed payloads and batches over the 1 MiB wire limit fail without changing
+stored results and still retire their reservations. A zero-length payload retires
+the tokens without publishing after cancellation or an abandoned provider call.
+Standalone hosts can use this completion path or explicitly finish batches via
+`system_permissions_store_finish_many`. Stale cleanup cannot retire a newer request.
+Cancellation does not revive earlier tokens or reverse an OS effect. Adapters
+retain native task and thread scheduling.
 
 The lower-level `begin` and `apply` operations provide explicit manual ordering.
 Manual begin supersedes existing work, including pending request protection.

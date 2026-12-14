@@ -38,6 +38,133 @@ unsafe fn store_query(store: *mut SystemPermissionsStore, value: Value) -> (u32,
     }
 }
 
+unsafe fn store_complete(
+    store: *mut SystemPermissionsStore,
+    tokens: &[u64],
+    payload: &[u8],
+) -> (u32, Value) {
+    unsafe {
+        copied(system_permissions_store_complete(
+            store,
+            tokens.as_ptr(),
+            tokens.len(),
+            payload.as_ptr(),
+            payload.len(),
+        ))
+    }
+}
+
+#[test]
+fn rejected_completion_retires_owned_claims_without_publishing_or_touching_other_work() {
+    let oversized = vec![b'x'; MAX_INPUT_BYTES + 1];
+    let malformed_payloads = [
+        (
+            &br#"[{"kind":"supported","value":"granted"},{}]"#[..],
+            "invalidJson",
+        ),
+        (
+            &br#"[{"kind":"supported","value":"granted"}]"#[..],
+            "invalidResult",
+        ),
+        (&[0xff][..], "invalidUtf8"),
+        (oversized.as_slice(), "inputTooLarge"),
+    ];
+    unsafe {
+        for (payload, code) in malformed_payloads {
+            let store = system_permissions_store_new();
+            store_query(
+                store,
+                json!({"op":"track","permissions":[
+                    {"id":"camera"},{"id":"microphone"},{"id":"photos"}
+                ]}),
+            );
+            for (index, id) in ["camera", "microphone", "photos"].into_iter().enumerate() {
+                assert_eq!(
+                    store_query(
+                        store,
+                        json!({"op":"admit","permission":{"id":id},"kind":"request"})
+                    ),
+                    (0, json!({"token":index + 1}))
+                );
+            }
+
+            assert_eq!(
+                store_complete(store, &[1, 2], payload),
+                (1, json!({"error":code}))
+            );
+            for id in ["camera", "microphone", "photos"] {
+                assert_eq!(
+                    store_query(store, json!({"op":"get","permission":{"id":id}})),
+                    (0, json!({"kind":"supported","value":"unknown"}))
+                );
+            }
+            assert_eq!(
+                store_query(store, json!({"op":"admitAllRefreshes"})),
+                (0, json!([{"index":0,"token":4},{"index":1,"token":5}]))
+            );
+            assert_eq!(
+                store_query(store, json!({"op":"finish","token":3})),
+                (0, json!({"finished":true}))
+            );
+            system_permissions_store_free(store);
+        }
+    }
+}
+
+#[test]
+fn completion_projects_current_changed_indices_and_abandons_without_publishing() {
+    unsafe {
+        let store = system_permissions_store_new();
+        store_query(
+            store,
+            json!({"op":"track","permissions":[
+                {"id":"microphone"},{"id":"camera"},{"id":"microphone"},{"id":"photos"}
+            ]}),
+        );
+        assert_eq!(
+            store_query(store, json!({"op":"admitAllRefreshes"})),
+            (
+                0,
+                json!([{"index":0,"token":1},{"index":1,"token":2},{"index":2,"token":3}])
+            )
+        );
+        let request = json!({"op":"admit","permission":{"id":"camera"},"kind":"request"});
+        assert_eq!(store_query(store, request), (0, json!({"token":4})));
+        let observations = br#"[{"kind":"supported","value":"denied"},
+            {"kind":"supported","value":"granted"},
+            {"kind":"unsupported","capability":{"supportsStatusCheck":false,
+            "supportsRequest":false,"requiresRelaunch":false,"systemSettingsUrl":"relative/path"}}]"#;
+        assert_eq!(
+            store_complete(store, &[4, 2, 1], observations),
+            (
+                0,
+                json!([
+                    {"index":0,"result":{"kind":"failed","error":"apiUnavailable"}},
+                    {"index":1,"result":{"kind":"supported","value":"denied"}}
+                ])
+            )
+        );
+        assert_eq!(
+            store_complete(store, &[3, 3], b""),
+            (1, json!({"error":"invalidToken"}))
+        );
+        assert_eq!(
+            store_complete(store, &[3, 0], b""),
+            (1, json!({"error":"invalidToken"}))
+        );
+        assert_eq!(store_complete(store, &[3], b""), (0, json!([])));
+        assert_eq!(
+            store_query(store, json!({"op":"get","permission":{"id":"photos"}})),
+            (0, json!({"kind":"supported","value":"unknown"}))
+        );
+        assert_eq!(
+            store_query(store, json!({"op":"finish","token":3})),
+            (0, json!({"finished":false}))
+        );
+        system_permissions_store_free(store);
+    }
+}
+
 #[test]
 fn result_owns_a_copy_of_input_and_multiple_results_are_independent() {
     unsafe {

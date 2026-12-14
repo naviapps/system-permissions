@@ -272,11 +272,11 @@ fn batch_admits_current_refresh_scopes_in_tracking_order_and_preserves_requests(
         admissions,
         [
             RefreshAdmission {
-                permission: microphone,
+                index: 0,
                 token: old + 1,
             },
             RefreshAdmission {
-                permission: location,
+                index: 2,
                 token: old + 2,
             },
         ]
@@ -367,7 +367,7 @@ fn admission_and_finish_wire_shapes_preserve_typed_errors_and_token_values() {
         ),
         (
             json!({"op":"admitAllRefreshes"}),
-            json!([{"permission":{"id":"camera"},"token":3}]),
+            json!([{"index":0,"token":3}]),
         ),
     ] {
         assert_eq!(

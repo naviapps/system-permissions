@@ -1,6 +1,6 @@
 use crate::{
-    Descriptor, Error, MAX_PERMISSIONS, Options, PermissionResult, PhotoAccessLevel, StoreRequest,
-    model::unique_usage_keys, wire::write_response,
+    Descriptor, Error, MAX_PERMISSIONS, OperationError, Options, PermissionResult,
+    PhotoAccessLevel, StoreRequest, model::unique_usage_keys, wire::write_response,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -92,8 +92,15 @@ pub enum WorkKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RefreshAdmission {
-    pub permission: Descriptor,
+    pub index: usize,
     pub token: u64,
+}
+
+/// A changed result associated with its position in the current tracking order.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ResultChange<'a> {
+    pub index: usize,
+    pub result: &'a PermissionResult,
 }
 
 /// Admission for an SDK operation whose result may belong to a separate scope.
@@ -372,17 +379,6 @@ impl Store {
     /// Admits refreshes in tracking order, leaving scopes with pending requests untouched.
     /// Token exhaustion leaves every scope unchanged.
     pub fn admit_all_refreshes(&mut self) -> Result<Vec<RefreshAdmission>, Error> {
-        Ok(self
-            .reserve_refreshes()?
-            .into_iter()
-            .map(|(index, token)| RefreshAdmission {
-                permission: self.entries[index].value.permission.clone(),
-                token,
-            })
-            .collect())
-    }
-
-    fn reserve_refreshes(&mut self) -> Result<Vec<(usize, u64)>, Error> {
         let count = self
             .entries
             .iter()
@@ -397,7 +393,7 @@ impl Store {
                 continue;
             }
             let token = self.reserve(index, Some(WorkKind::Refresh))?;
-            admissions.push((index, token));
+            admissions.push(RefreshAdmission { index, token });
         }
         Ok(admissions)
     }
@@ -445,6 +441,62 @@ impl Store {
             .iter_mut()
             .map(|entry| usize::from(entry.finish(|current| tokens.contains(&current))))
             .sum())
+    }
+
+    /// Retire the caller's reservations and optionally publish their observations.
+    /// Results correspond to tokens by position. A missing result retires the
+    /// reservation without writing. An absent batch abandons every reservation.
+    /// A wrong result count also retires the batch and publishes nothing. An invalid
+    /// token list changes nothing. Tokens must have been issued by this store.
+    pub fn complete_reservations(
+        &mut self,
+        tokens: &[u64],
+        results: Option<Vec<Option<PermissionResult>>>,
+    ) -> Result<Vec<ResultChange<'_>>, Error> {
+        if tokens.len() > MAX_PERMISSIONS {
+            return Err(Error::LimitExceeded);
+        }
+        let positions: HashMap<_, _> = tokens.iter().copied().zip(0..).collect();
+        if positions.len() != tokens.len() || positions.contains_key(&0) {
+            return Err(Error::InvalidToken);
+        }
+
+        let wrong_count = results
+            .as_ref()
+            .is_some_and(|results| results.len() != tokens.len());
+        let mut results = if wrong_count { None } else { results };
+        let mut changes = Vec::new();
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            let Some(&position) = entry
+                .reservation
+                .and_then(|work| positions.get(&work.token))
+            else {
+                continue;
+            };
+            entry.reservation = None;
+            let Some(mut result) = results
+                .as_mut()
+                .and_then(|results| results[position].take())
+            else {
+                continue;
+            };
+            if result.validate().is_err() {
+                result = PermissionResult::Failed {
+                    error: OperationError::ApiUnavailable,
+                };
+            }
+            if entry.value.result != result {
+                entry.value.result = result;
+                changes.push(ResultChange {
+                    index,
+                    result: &entry.value.result,
+                });
+            }
+        }
+        if wrong_count {
+            return Err(Error::InvalidResult);
+        }
+        Ok(changes)
     }
 
     /// Validate the entire batch (including stale/cancelled entries) before committing.
@@ -606,19 +658,7 @@ impl Store {
                 )
             }
             StoreRequest::AdmitAllRefreshes {} => {
-                #[derive(Serialize)]
-                struct Admission<'a> {
-                    permission: &'a Descriptor,
-                    token: u64,
-                }
-
-                let admissions = self.reserve_refreshes()?;
-                serializer
-                    .collect_seq(admissions.into_iter().map(|(index, token)| Admission {
-                        permission: &self.entries[index].value.permission,
-                        token,
-                    }))
-                    .map_err(|_| Error::Panic)
+                write_response(serializer, self.admit_all_refreshes()?)
             }
             StoreRequest::Finish { token } => serializer
                 .collect_map([("finished", self.finish(token)?)])
@@ -627,15 +667,9 @@ impl Store {
                 write_response(serializer, self.apply(&updates, cancelled)?)
             }
             StoreRequest::ApplyChanges { updates, cancelled } => {
-                #[derive(Serialize)]
-                struct Change<'a> {
-                    index: usize,
-                    result: &'a PermissionResult,
-                }
-
                 let mut changes = Vec::new();
                 self.apply_with(&updates, cancelled, |index, result| {
-                    changes.push(Change { index, result });
+                    changes.push(ResultChange { index, result });
                 })?;
                 write_response(serializer, changes)
             }
