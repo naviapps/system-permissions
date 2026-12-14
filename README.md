@@ -235,9 +235,10 @@ Observation cancellation stops subsequent checks and discards an outstanding
 check's result. An uncooperative status provider may finish that check before the
 producer releases it.
 
-Rust validates the entire descriptor list before polling, deduplicates it in
-first-occurrence order, and validates each provider result. Polling leaves
-admitted work and stored statuses intact. A rejected result stops polling after
+Rust validates the descriptor list and deduplicates it in first-occurrence
+order. Supported statuses and failures use typed values. Rust validates
+capabilities in unsupported samples. The stream publishes observations
+independently of the permission store. A rejected result stops polling after
 buffered valid samples are delivered. `throwingUpdates` then reports the
 `PermissionContractError`, while `updates` finishes normally. Supported,
 unsupported and failed OS observations are sample values in both streams.
@@ -271,7 +272,7 @@ changing tracked results or ordering.
 
 ## Rust and C
 
-The native contract uses ABI 5. Ship the bindings, native library and C header
+The native contract uses ABI 6. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -289,11 +290,10 @@ For a fixed tracking order, send `applyChanges` to `system_permissions_store_cal
 to apply a batch and receive only the positions and results that changed in the
 same transaction. The `snapshot` operation reads the full current state separately.
 
-For a private polling store, use `trackObservations` to obtain canonical
-descriptors in tracking order. Submit each validated sample with its position
-using `recordTransition`. Keep the tracked set fixed while polling. This call
-returns the previous result only for a change. The descriptor-based
-`recordObservation` supports polling a mutable tracked set.
+For polling, use the stateless `validateDescriptors` request to obtain canonical
+descriptors in first-occurrence order. Validate provider results with
+`validateResult`. Hosts that need change notifications can compare their samples
+by permission.
 
 Rust coordinates stored-scope refreshes and explicit requests through `admit` and
 `finish`. `admitScoped` also validates options before reservation and identifies

@@ -34,16 +34,16 @@ public enum PermissionStatusObserver {
     pollingInterval: Duration = .seconds(2),
     options: (@Sendable (PermissionType) -> PermissionOptions)? = nil
   ) -> AsyncStream<Update> {
-    guard let observation = try? prepare(types) else {
+    guard let permissions = try? prepare(types) else {
       return AsyncStream { $0.finish() }
     }
 
     let (stream, continuation) = AsyncStream<Update>.makeStream(
-      bufferingPolicy: .bufferingNewest(observation.types.count))
+      bufferingPolicy: .bufferingNewest(permissions.count))
     let task = Task {
       defer { continuation.finish() }
       try? await poll(
-        observation, using: checker, pollingInterval: pollingInterval, options: options
+        permissions, using: checker, pollingInterval: pollingInterval, options: options
       ) { continuation.yield($0) }
     }
     continuation.onTermination = { _ in task.cancel() }
@@ -60,22 +60,22 @@ public enum PermissionStatusObserver {
     pollingInterval: Duration = .seconds(2),
     options: (@Sendable (PermissionType) -> PermissionOptions)? = nil
   ) -> AsyncThrowingStream<Update, any Error> {
-    let observation: Observation?
+    let permissions: [PermissionType]?
     do {
-      observation = try prepare(types)
+      permissions = try prepare(types)
     } catch {
       return AsyncThrowingStream { $0.finish(throwing: error) }
     }
-    guard let observation else {
+    guard let permissions else {
       return AsyncThrowingStream { $0.finish() }
     }
 
     let (stream, continuation) = AsyncThrowingStream<Update, any Error>.makeStream(
-      bufferingPolicy: .bufferingNewest(observation.types.count))
+      bufferingPolicy: .bufferingNewest(permissions.count))
     let task = Task {
       do {
         try await poll(
-          observation, using: checker, pollingInterval: pollingInterval, options: options
+          permissions, using: checker, pollingInterval: pollingInterval, options: options
         ) { continuation.yield($0) }
         continuation.finish()
       } catch {
@@ -86,15 +86,16 @@ public enum PermissionStatusObserver {
     return stream
   }
 
-  private typealias Observation = (state: PermissionState, types: [PermissionType])
-
-  private static func prepare(_ types: [PermissionType]) throws -> Observation? {
+  private static func prepare(_ types: [PermissionType]) throws -> [PermissionType]? {
     guard !types.isEmpty, !Task.isCancelled else { return nil }
-    return try PermissionState.trackingObservations(types)
+    let permissions: [PermissionDescriptor] = try NativePermissions.call([
+      "op": "validateDescriptors", "permissions": types.map(\.descriptor),
+    ])
+    return try permissions.map(PermissionType.init(validatedDescriptor:))
   }
 
   private static func poll(
-    _ observation: Observation,
+    _ types: [PermissionType],
     using checker: any PermissionStatusChecking,
     pollingInterval: Duration,
     options: (@Sendable (PermissionType) -> PermissionOptions)?,
@@ -103,7 +104,7 @@ public enum PermissionStatusObserver {
     let interval = max(.milliseconds(250), pollingInterval)
 
     while !Task.isCancelled {
-      for (index, type) in observation.types.enumerated() {
+      for type in types {
         guard !Task.isCancelled else { return }
         let result: PermissionOperationResult<PermissionStatus>
         if let options {
@@ -114,7 +115,7 @@ public enum PermissionStatusObserver {
           result = await checker.status(for: type)
         }
         guard !Task.isCancelled else { return }
-        _ = try observation.state.recordTransition(at: index, result: result)
+        _ = try result.validated()
         emit(Update(type: type, result: result))
       }
       try? await Task.sleep(for: interval)

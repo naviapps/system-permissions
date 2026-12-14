@@ -296,6 +296,15 @@ fn custom_metadata_preserves_exact_settings_text_and_rejects_tracking_conflicts(
         }
         let mut canonical = descriptor.clone();
         canonical["custom"]["usageDescriptionKeys"] = json!(keys);
+        expect_wire(
+            &json!({
+                "op":"validateDescriptors",
+                "permissions":[descriptor, {"id":"camera"}, canonical]
+            })
+            .to_string(),
+            0,
+            &json!([canonical, {"id":"camera"}]).to_string(),
+        );
         let snapshot = json!({"values":[{
             "permission":canonical,
             "result":{"kind":"supported","value":"unknown"}
@@ -314,6 +323,12 @@ fn custom_metadata_preserves_exact_settings_text_and_rejects_tracking_conflicts(
                 if index == other_index {
                     continue;
                 }
+                expect_wire(
+                    &json!({"op":"validateDescriptors","permissions":[descriptor,other]})
+                        .to_string(),
+                    1,
+                    r#"{"error":"inconsistentMetadata"}"#,
+                );
                 assert_eq!(
                     store_query(
                         store,
@@ -497,7 +512,7 @@ fn owned_snapshot_outlives_its_store_and_does_not_change_with_later_mutation() {
 }
 
 #[test]
-fn admission_keeps_observations_separate_and_returns_exact_tokens_and_errors() {
+fn admission_returns_exact_tokens_and_errors() {
     let store = system_permissions_store_new();
     assert!(!store.is_null());
     for (input, status, expected) in [
@@ -510,46 +525,6 @@ fn admission_keeps_observations_separate_and_returns_exact_tokens_and_errors() {
             r#"{"op":"admit","permission":{"id":"camera"},"kind":"request"}"#,
             0,
             r#"{"token":1}"#,
-        ),
-        (
-            r#"{"op":"recordObservation","permission":{"id":"camera"},"result":{"kind":"supported","value":"denied"}}"#,
-            0,
-            r#"{"previousResult":null,"result":{"kind":"supported","value":"denied"}}"#,
-        ),
-        (
-            r#"{"op":"recordObservation","permission":{"id":"camera"},"result":{"kind":"supported","value":"granted"}}"#,
-            0,
-            r#"{"previousResult":{"kind":"supported","value":"denied"},"result":{"kind":"supported","value":"granted"}}"#,
-        ),
-        (
-            r#"{"op":"recordObservation","permission":{"id":"camera"},"result":{"kind":"supported","value":"granted"}}"#,
-            0,
-            r#"{"previousResult":null,"result":{"kind":"supported","value":"granted"}}"#,
-        ),
-        (
-            r#"{"op":"trackObservations","permissions":[{"id":"camera"},{"id":"microphone"},{"id":"camera"}]}"#,
-            0,
-            r#"[{"id":"camera"},{"id":"microphone"}]"#,
-        ),
-        (
-            r#"{"op":"recordTransition","index":1,"result":{"kind":"supported","value":"limited"}}"#,
-            0,
-            r#"null"#,
-        ),
-        (
-            r#"{"op":"recordTransition","index":2,"result":{"kind":"supported","value":"denied"}}"#,
-            1,
-            r#"{"error":"invalidResult"}"#,
-        ),
-        (
-            r#"{"op":"recordTransition","index":0,"result":{"kind":"supported","value":"denied"}}"#,
-            0,
-            r#"{"kind":"supported","value":"granted"}"#,
-        ),
-        (
-            r#"{"op":"recordTransition","index":0,"result":{"kind":"supported","value":"denied"}}"#,
-            0,
-            r#"null"#,
         ),
         (
             r#"{"op":"get","permission":{"id":"camera"}}"#,

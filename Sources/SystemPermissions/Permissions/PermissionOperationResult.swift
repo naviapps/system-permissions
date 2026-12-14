@@ -67,14 +67,15 @@ extension PermissionOperationResult: Hashable where Value: Hashable {}
 
 extension PermissionOperationResult where Value == PermissionStatus {
   func validated() throws -> Self {
-    try NativePermissions.call([
+    // Supported statuses and failures carry enum values. Only capabilities need validation.
+    guard case .unsupported = self else { return self }
+    return try NativePermissions.call([
       "op": "validateResult", "result": self,
     ])
   }
 
   /// Native validation protects consumers from malformed injected-provider results.
   package func validatedForState() -> Self {
-    guard case .unsupported = self else { return self }
     return (try? validated()) ?? .failed(.apiUnavailable)
   }
 }

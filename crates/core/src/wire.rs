@@ -41,6 +41,9 @@ pub enum Request {
     ValidateDescriptor {
         permission: Descriptor,
     },
+    ValidateDescriptors {
+        permissions: Vec<Descriptor>,
+    },
     ValidateOptions {
         permission: Descriptor,
         options: Options,
@@ -73,19 +76,8 @@ pub enum StoreRequest {
     Track {
         permissions: Vec<Descriptor>,
     },
-    TrackObservations {
-        permissions: Vec<Descriptor>,
-    },
     Get {
         permission: Descriptor,
-    },
-    RecordObservation {
-        permission: Descriptor,
-        result: PermissionResult,
-    },
-    RecordTransition {
-        index: usize,
-        result: PermissionResult,
     },
     Begin {
         permission: Descriptor,
@@ -195,6 +187,10 @@ impl Request {
             Self::ValidateDescriptor { permission } => {
                 write_response(serializer, permission.validated()?)
             }
+            Self::ValidateDescriptors { permissions } => write_response(
+                serializer,
+                crate::store::canonical_descriptors(&permissions)?,
+            ),
             Self::ValidateOptions {
                 permission,
                 options,

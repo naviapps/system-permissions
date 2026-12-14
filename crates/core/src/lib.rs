@@ -14,8 +14,7 @@ pub use model::{
     validate_application_identifier, validate_identifier,
 };
 pub use store::{
-    ApplyOutcome, Observation, RefreshAdmission, ScopedAdmission, Snapshot, Store, Update,
-    ValueEntry, WorkKind,
+    ApplyOutcome, RefreshAdmission, ScopedAdmission, Snapshot, Store, Update, ValueEntry, WorkKind,
 };
 pub use wire::{
     MAX_INPUT_BYTES, MAX_PERMISSIONS, Request, StoreRequest, call, decode, parse, parse_store,

@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod windows;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 5u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 6u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -106,6 +106,8 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 /// - `metadata {platform,permission,options?}`
 /// - `defaultOptions {platform,permission}` returns the validated descriptor's default options.
 /// - `validateDescriptor {permission}`
+/// - `validateDescriptors {permissions}` returns canonical descriptors in first-occurrence
+///   order, rejecting inconsistent duplicates in the same request.
 /// - `validateOptions {permission,options}`
 /// - `allowsAccess {status}`
 /// - `resultAllowsAccess {result}` validates a status result before checking access.
@@ -237,18 +239,8 @@ pub unsafe extern "C" fn system_permissions_store_free(store: *mut SystemPermiss
 ///
 /// - `track {permissions}` returns `{values:[{permission,result}]}`. It replaces
 ///   the set, preserves retained entries and deduplicates in order.
-/// - `trackObservations {permissions}` tracks the same set and returns only the
-///   canonical descriptors in tracking order.
 /// - `get {permission}` returns a result or null.
 /// - `begin {permission}` returns `{token:uint64 or null}`.
-/// - `recordObservation {permission,result}` returns `{result,previousResult}`
-///   or null for an untracked permission. `previousResult` is null for an initial
-///   or unchanged sample. Poll samples leave admitted work and stored status intact.
-/// - `recordTransition {index,result}` validates a sample for the zero-based
-///   position from the current tracking order. It returns only the previous
-///   result on a change, null for initial or unchanged samples, and
-///   `invalidResult` for an out-of-range position. Keep the tracked set fixed
-///   during indexed polling. Poll samples leave admitted work and status intact.
 /// - `admit {permission,kind:"refresh"|"request"}` returns `{token:uint64 or null}`.
 /// - `admitScoped {permission,options,kind:"refresh"|"request",cancelled:bool}`
 ///   returns `{kind:"untracked"|"invalidOptions"|"isolated"|"suppressed"}` or

@@ -34,14 +34,6 @@ where
     }
 }
 
-/// A validated poll sample with the preceding result only when it changed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Observation {
-    pub result: PermissionResult,
-    pub previous_result: Option<PermissionResult>,
-}
-
 #[derive(Debug, Clone)]
 pub struct Update {
     pub permission: Descriptor,
@@ -137,19 +129,10 @@ struct Reservation {
 #[derive(Debug)]
 struct Entry {
     value: ValueEntry,
-    observed: Option<PermissionResult>,
     reservation: Option<Reservation>,
 }
 
 impl Entry {
-    fn observe(&mut self, result: &PermissionResult) -> Option<PermissionResult> {
-        if self.observed.as_ref() == Some(result) {
-            None
-        } else {
-            self.observed.replace(result.clone())
-        }
-    }
-
     fn request_pending(&self) -> bool {
         self.reservation.and_then(|work| work.kind) == Some(WorkKind::Request)
     }
@@ -168,13 +151,13 @@ impl Entry {
     }
 }
 
-fn matches_metadata(canonical: &Descriptor, permission: &Descriptor) -> bool {
-    match (&canonical.custom, &permission.custom) {
-        (Some(stored), Some(input)) => {
-            stored.capability == input.capability
-                && (stored.usage_description_keys == input.usage_description_keys
-                    || unique_usage_keys(&input.usage_description_keys)
-                        .eq(&stored.usage_description_keys))
+fn matches_metadata(first: &Descriptor, second: &Descriptor) -> bool {
+    match (&first.custom, &second.custom) {
+        (Some(first), Some(second)) => {
+            first.capability == second.capability
+                && (first.usage_description_keys == second.usage_description_keys
+                    || unique_usage_keys(&first.usage_description_keys)
+                        .eq(unique_usage_keys(&second.usage_description_keys)))
         }
         (None, None) => true,
         _ => false,
@@ -205,6 +188,36 @@ impl Indices {
     }
 }
 
+/// Validate an ordered set while comparing each duplicate to its first descriptor.
+fn unique_permissions(
+    permissions: &[Descriptor],
+    check_existing: impl Fn(&Descriptor) -> Result<(), Error>,
+) -> Result<(Vec<&Descriptor>, Indices), Error> {
+    if permissions.len() > MAX_PERMISSIONS {
+        return Err(Error::LimitExceeded);
+    }
+    let mut unique = Vec::new();
+    let mut indices = Indices::default();
+    for permission in permissions {
+        permission.validate()?;
+        if let Some(index) = indices.get(permission) {
+            if !matches_metadata(unique[index], permission) {
+                return Err(Error::InconsistentMetadata);
+            }
+        } else {
+            check_existing(permission)?;
+            indices.insert(permission, unique.len());
+            unique.push(permission);
+        }
+    }
+    Ok((unique, indices))
+}
+
+pub(crate) fn canonical_descriptors(permissions: &[Descriptor]) -> Result<Vec<Descriptor>, Error> {
+    let (unique, _) = unique_permissions(permissions, |_| Ok(()))?;
+    Ok(unique.into_iter().map(Descriptor::canonicalized).collect())
+}
+
 /// Deterministic owned state; synchronization and native scheduling belong outside core.
 #[derive(Debug, Default)]
 pub struct Store {
@@ -225,36 +238,22 @@ impl Store {
     }
 
     fn replace_tracking(&mut self, permissions: &[Descriptor]) -> Result<(), Error> {
-        if permissions.len() > MAX_PERMISSIONS {
-            return Err(Error::LimitExceeded);
-        }
+        let (permissions, indices) = unique_permissions(permissions, |permission| {
+            self.validated_index(permission).map(drop)
+        })?;
         // Retained entries leave an empty slot until the entire replacement is validated.
-        let mut entries: Vec<Option<Entry>> = Vec::new();
-        let mut indices = Indices::default();
-        for permission in permissions {
-            permission.validate()?;
-            if let Some(index) = indices.get(permission) {
-                let entry = entries[index].as_ref().unwrap_or_else(|| {
-                    &self.entries[self.indices.get(permission).expect("retained entry")]
-                });
-                if !matches_metadata(&entry.value.permission, permission) {
-                    return Err(Error::InconsistentMetadata);
-                }
-                continue;
-            }
-            let retained = self.validated_index(permission)?.is_some();
-            indices.insert(permission, entries.len());
-            entries.push((!retained).then(|| Entry {
-                value: ValueEntry {
-                    permission: permission.canonicalized(),
-                    result: PermissionResult::unknown(),
-                },
-                observed: None,
-                reservation: None,
-            }));
-        }
-        // Move the retained observations, results and reservations only after
-        // validating the entire replacement.
+        let mut entries: Vec<_> = permissions
+            .into_iter()
+            .map(|permission| {
+                self.indices.get(permission).is_none().then(|| Entry {
+                    value: ValueEntry {
+                        permission: permission.canonicalized(),
+                        result: PermissionResult::unknown(),
+                    },
+                    reservation: None,
+                })
+            })
+            .collect();
         for entry in std::mem::take(&mut self.entries) {
             if let Some(index) = indices.get(&entry.value.permission) {
                 entries[index] = Some(entry);
@@ -290,34 +289,6 @@ impl Store {
         Ok(self
             .index(permission)?
             .map(|i| &self.entries[i].value.result))
-    }
-
-    /// Record an independent poll result without using work admission or changing a stored status.
-    pub fn record_observation(
-        &mut self,
-        permission: &Descriptor,
-        result: PermissionResult,
-    ) -> Result<Option<Observation>, Error> {
-        result.validate()?;
-        let Some(index) = self.index(permission)? else {
-            return Ok(None);
-        };
-        Ok(Some(Observation {
-            previous_result: self.entries[index].observe(&result),
-            result,
-        }))
-    }
-
-    /// Record a sample by its current tracking position. Return the previous
-    /// sample only when it changed. Tracking must remain fixed across a poll.
-    pub fn record_transition(
-        &mut self,
-        index: usize,
-        result: &PermissionResult,
-    ) -> Result<Option<PermissionResult>, Error> {
-        result.validate()?;
-        let entry = self.entries.get_mut(index).ok_or(Error::InvalidResult)?;
-        Ok(entry.observe(result))
     }
 
     /// Begins manually ordered work, superseding prior work and typed request priority.
@@ -586,21 +557,8 @@ impl Store {
                 self.replace_tracking(&permissions)?;
                 self.write_snapshot(serializer)
             }
-            StoreRequest::TrackObservations { permissions } => {
-                self.replace_tracking(&permissions)?;
-                write_response(
-                    serializer,
-                    Sequence(self.values().map(|value| &value.permission)),
-                )
-            }
             StoreRequest::Get { permission } => {
                 write_response(serializer, self.result(&permission)?)
-            }
-            StoreRequest::RecordObservation { permission, result } => {
-                write_response(serializer, self.record_observation(&permission, result)?)
-            }
-            StoreRequest::RecordTransition { index, result } => {
-                write_response(serializer, self.record_transition(index, &result)?)
             }
             StoreRequest::Begin { permission } => write_response(
                 serializer,

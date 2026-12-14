@@ -127,16 +127,6 @@ package final class PermissionState {
     return (state, snapshot)
   }
 
-  static func trackingObservations(_ types: [PermissionType]) throws
-    -> (state: PermissionState, types: [PermissionType])
-  {
-    let state = try PermissionState()
-    let permissions: [PermissionDescriptor] = try state.call([
-      "op": "trackObservations", "permissions": types.map(\.descriptor),
-    ])
-    return (state, try permissions.map { try PermissionType(validatedDescriptor: $0) })
-  }
-
   package func admitScoped(
     _ type: PermissionType, options: PermissionOptions, kind: OperationKind, cancelled: Bool
   ) throws -> ScopedAdmission {
@@ -166,14 +156,6 @@ package final class PermissionState {
       Update(permission: type.descriptor, token: token, result: result)
     }
     return try call(["op": "applyChanges", "updates": values, "cancelled": false])
-  }
-
-  func recordTransition(
-    at index: Int, result: PermissionOperationResult<PermissionStatus>
-  ) throws -> PermissionOperationResult<PermissionStatus>? {
-    try call([
-      "op": "recordTransition", "index": index, "result": result,
-    ])
   }
 
   private func call<T: Decodable>(
