@@ -4,6 +4,8 @@ import XCTest
 
 final class CustomPermissionTests: XCTestCase {
   func testConstructionUsesCapabilityAndDeduplicatesUsageDescriptionKeys() throws {
+    let first = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostFirstUsageKey"))
+    let second = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostSecondUsageKey"))
     let capability = PermissionCapability(
       supportsStatusCheck: true,
       supportsRequest: true,
@@ -14,13 +16,13 @@ final class CustomPermissionTests: XCTestCase {
     let descriptor = try CustomPermission(
       identifier: "custom.permission",
       capability: capability,
-      usageDescriptionKeys: [.camera, .microphone, .camera]
+      usageDescriptionKeys: [first, second, first]
     )
     let type = PermissionType.custom(descriptor)
 
-    XCTAssertEqual(descriptor.usageDescriptionKeys, [.camera, .microphone])
+    XCTAssertEqual(descriptor.usageDescriptionKeys, [first, second])
     XCTAssertEqual(type.capability, capability)
-    XCTAssertEqual(type.usageDescriptionKeys(for: .none), [.camera, .microphone])
+    XCTAssertEqual(type.usageDescriptionKeys(for: .none), [first, second])
   }
 
   func testHostKeyMetadataPreservesExactSpellingAndFirstOccurrence() throws {
@@ -32,25 +34,28 @@ final class CustomPermissionTests: XCTestCase {
     let type = PermissionType.custom(
       try CustomPermission(
         identifier: "com.example.privacy", capability: testCapability,
-        usageDescriptionKeys: [.camera, host, composed, host, decomposed]))
+        usageDescriptionKeys: [host, composed, host, decomposed]))
     let data = try JSONEncoder().encode(type)
     let decoded = try JSONDecoder().decode(PermissionType.self, from: data)
     XCTAssertEqual(
       try decoded.metadata(on: .macOS).usageDescriptionKeys,
-      [.camera, host, composed, decomposed])
+      [host, composed, decomposed])
   }
 
-  func testOversizedKeyListIsRejectedBeforeDeduplication() {
+  func testOversizedKeyListIsRejectedBeforeDeduplication() throws {
+    let key = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostUsageKey"))
     XCTAssertThrowsError(
       try CustomPermission(
         identifier: "com.example.privacy", capability: testCapability,
-        usageDescriptionKeys: Array(repeating: .camera, count: 65))
+        usageDescriptionKeys: Array(repeating: key, count: 65))
     ) { error in
       XCTAssertEqual((error as? PermissionContractError)?.code, "limitExceeded")
     }
   }
 
   func testEqualityAndHashUseStableIdentifierIdentity() throws {
+    let firstKey = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostFirstUsageKey"))
+    let secondKey = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostSecondUsageKey"))
     let capability = PermissionCapability(
       supportsStatusCheck: false,
       supportsRequest: false,
@@ -60,12 +65,12 @@ final class CustomPermissionTests: XCTestCase {
     let first = try CustomPermission(
       identifier: "custom.permission",
       capability: capability,
-      usageDescriptionKeys: [.camera, .microphone]
+      usageDescriptionKeys: [firstKey, secondKey]
     )
     let second = try CustomPermission(
       identifier: "custom.permission",
       capability: capability,
-      usageDescriptionKeys: [.camera, .microphone]
+      usageDescriptionKeys: [firstKey, secondKey]
     )
     let sameIdentityWithDifferentMetadata = try CustomPermission(
       identifier: "custom.permission",
@@ -75,12 +80,12 @@ final class CustomPermissionTests: XCTestCase {
         systemSettingsURL: URL(string: "x-test:settings"),
         requiresRelaunch: false
       ),
-      usageDescriptionKeys: [.camera]
+      usageDescriptionKeys: [firstKey]
     )
     let differentIdentity = try CustomPermission(
       identifier: "custom.other-permission",
       capability: capability,
-      usageDescriptionKeys: [.camera, .microphone]
+      usageDescriptionKeys: [firstKey, secondKey]
     )
 
     XCTAssertEqual(first, second)

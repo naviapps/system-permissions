@@ -207,12 +207,11 @@ Contract failures and task cancellation throw. Cancellation observed before
 dispatch prevents the effect. Cancellation after dispatch can discard the
 acknowledgement. A launch acknowledgement conveys only whether Settings opened.
 
-`UsageDescriptionKey(rawValue:)` accepts a host-defined Info.plist key when it
-passes the shared Rust validation. Predefined constants such as `.camera` are
-listed by `UsageDescriptionKey.allCases`. Keys encode as JSON strings and keep
-their exact spelling. Custom permission metadata removes exact duplicates in
-first-occurrence order. `PermissionType.metadata(on:options:)` returns the
-platform's capabilities and usage-description requirements. A capability exposes
+`PermissionType.metadata(on:options:)` returns the platform's capabilities and
+required Info.plist usage-description keys. Use `missingUsageDescriptions(in:options:)`
+to check a macOS bundle. `UsageDescriptionKey(rawValue:)` validates host-defined
+keys through Rust. Keys encode as JSON strings with their exact spelling. Custom
+permission metadata removes exact duplicates in first-occurrence order. A capability exposes
 its Settings destination as `systemSettingsURL` and its exact string for encoding
 and equality as `systemSettingsURLString`.
 Use `PermissionType.decodeJSON(_:)` for external UTF-8 JSON to validate the original

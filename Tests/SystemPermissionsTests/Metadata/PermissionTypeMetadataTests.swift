@@ -6,7 +6,8 @@ final class PermissionTypeMetadataTests: XCTestCase {
     let options = PermissionOptions.photos(.addOnly)
     let macOS = try PermissionType.photos.metadata(on: .macOS, options: options)
     XCTAssertEqual(macOS.capability.systemSettingsURL?.scheme, "x-apple.systempreferences")
-    XCTAssertEqual(macOS.usageDescriptionKeys, [.photosAddOnly])
+    XCTAssertEqual(
+      macOS.usageDescriptionKeys.map(\.rawValue), ["NSPhotoLibraryAddUsageDescription"])
     XCTAssertTrue(macOS.capability.supportsStatusCheck)
 
     let windows = try PermissionType.photos.metadata(on: .windows, options: options)

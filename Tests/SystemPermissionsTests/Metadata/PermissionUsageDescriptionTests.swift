@@ -3,40 +3,46 @@ import XCTest
 
 final class PermissionUsageDescriptionTests: XCTestCase {
   func testMissingUsageDescriptionsReturnsOnlyMissingKeys() throws {
-    let bundle = try makeBundle(info: [
-      UsageDescriptionKey.camera.rawValue: "Uses camera"
+    let bundle = try makeBundle(info: [cameraKey: "Uses camera"])
+    let custom = try makeCustomPermission(usageDescriptionKeys: [
+      XCTUnwrap(UsageDescriptionKey(rawValue: cameraKey)),
+      XCTUnwrap(UsageDescriptionKey(rawValue: microphoneKey)),
     ])
-    let custom = try makeCustomPermission(usageDescriptionKeys: [.camera, .microphone])
 
-    XCTAssertEqual(PermissionType.microphone.missingUsageDescriptions(in: bundle), [.microphone])
-    XCTAssertEqual(PermissionType.camera.missingUsageDescriptions(in: bundle), [])
-    XCTAssertEqual(custom.missingUsageDescriptions(in: bundle), [.microphone])
+    XCTAssertEqual(
+      PermissionType.microphone.missingUsageDescriptions(in: bundle).map(\.rawValue),
+      [microphoneKey])
+    XCTAssertTrue(PermissionType.camera.missingUsageDescriptions(in: bundle).isEmpty)
+    XCTAssertEqual(custom.missingUsageDescriptions(in: bundle).map(\.rawValue), [microphoneKey])
   }
 
   func testMissingUsageDescriptionsRejectsEmptyOrNonStringValues() throws {
     let bundle = try makeBundle(info: [
-      UsageDescriptionKey.camera.rawValue: "  \n",
-      UsageDescriptionKey.microphone.rawValue: true,
+      cameraKey: "  \n",
+      microphoneKey: true,
     ])
 
-    XCTAssertEqual(PermissionType.camera.missingUsageDescriptions(in: bundle), [.camera])
-    XCTAssertEqual(PermissionType.microphone.missingUsageDescriptions(in: bundle), [.microphone])
+    XCTAssertEqual(
+      PermissionType.camera.missingUsageDescriptions(in: bundle).map(\.rawValue), [cameraKey])
+    XCTAssertEqual(
+      PermissionType.microphone.missingUsageDescriptions(in: bundle).map(\.rawValue),
+      [microphoneKey])
   }
 
   func testMissingUsageDescriptionsUsesPermissionOptions() throws {
     let readWriteBundle = try makeBundle(info: [
-      UsageDescriptionKey.photos.rawValue: "Reads photos"
+      "NSPhotoLibraryUsageDescription": "Reads photos"
     ])
     let addOnlyBundle = try makeBundle(info: [
-      UsageDescriptionKey.photosAddOnly.rawValue: "Adds photos"
+      "NSPhotoLibraryAddUsageDescription": "Adds photos"
     ])
 
     XCTAssertEqual(
       PermissionType.photos.missingUsageDescriptions(
         in: readWriteBundle,
         options: .photos(.addOnly)
-      ),
-      [.photosAddOnly]
+      ).map(\.rawValue),
+      ["NSPhotoLibraryAddUsageDescription"]
     )
     XCTAssertEqual(
       PermissionType.photos.missingUsageDescriptions(
@@ -49,8 +55,8 @@ final class PermissionUsageDescriptionTests: XCTestCase {
       PermissionType.photos.missingUsageDescriptions(
         in: addOnlyBundle,
         options: .photos(.readWrite)
-      ),
-      [.photos]
+      ).map(\.rawValue),
+      ["NSPhotoLibraryUsageDescription"]
     )
   }
 
@@ -95,3 +101,6 @@ final class PermissionUsageDescriptionTests: XCTestCase {
     return try XCTUnwrap(Bundle(path: temporaryBundleDirectory.path))
   }
 }
+
+private let cameraKey = "NSCameraUsageDescription"
+private let microphoneKey = "NSMicrophoneUsageDescription"

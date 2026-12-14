@@ -4,6 +4,7 @@ import XCTest
 
 final class SystemPermissionsPublicAPITests: XCTestCase {
   func testCorePublicAPIsAreReachableFromPublicImport() async throws {
+    let usageKey = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostUsageKey"))
     let capability = PermissionCapability(
       supportsStatusCheck: true,
       supportsRequest: true,
@@ -13,7 +14,7 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
     let customPermission = try CustomPermission(
       identifier: "com.example.permission",
       capability: capability,
-      usageDescriptionKeys: [.camera]
+      usageDescriptionKeys: [usageKey]
     )
     let type = PermissionType.custom(customPermission)
     let checker: any PermissionChecking = PermissionChecker(
@@ -37,7 +38,7 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
     assertHashable(validationError)
     withExtendedLifetime(operationError) {}
     assertCodableRoundTrip(PermissionStatus.granted)
-    assertCodableRoundTrip(UsageDescriptionKey.camera)
+    assertCodableRoundTrip(usageKey)
     assertCodableRoundTrip(PermissionError.apiUnavailable)
     assertCodableRoundTrip(PermissionOptions.photos(.addOnly))
     assertCodableRoundTrip(NotificationRequestOptions.default)

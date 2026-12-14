@@ -42,11 +42,13 @@ final class SystemPermissionsStoreTests: XCTestCase {
 
   @MainActor
   func testScopedProvidersReceiveCanonicalUsageDescriptionKeys() async throws {
+    let first = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostFirstUsageKey"))
+    let second = try XCTUnwrap(UsageDescriptionKey(rawValue: "HostSecondUsageKey"))
     let custom = try CustomPermission(
       identifier: "com.example.permissions",
       capability: .init(
         supportsStatusCheck: true, supportsRequest: true, systemSettingsURL: nil,
-        requiresRelaunch: false), usageDescriptionKeys: [.camera, .microphone, .camera])
+        requiresRelaunch: false), usageDescriptionKeys: [first, second, first])
     let permission = PermissionType.custom(custom)
     let checker = RecordingPermissionChecker()
     let store = try SystemPermissionsStore(trackedTypes: [permission], permissionChecker: checker)
@@ -61,7 +63,7 @@ final class SystemPermissionsStoreTests: XCTestCase {
       guard case .custom(let value) = received else {
         return XCTFail("The provider received the wrong permission.")
       }
-      XCTAssertEqual(value.usageDescriptionKeys, [.camera, .microphone])
+      XCTAssertEqual(value.usageDescriptionKeys, [first, second])
     }
   }
 

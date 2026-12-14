@@ -9,7 +9,7 @@ final class PermissionTypeTests: XCTestCase {
       capability: .init(
         supportsStatusCheck: true, supportsRequest: false,
         systemSettingsURL: URL(string: "x-example:settings"), requiresRelaunch: false),
-      usageDescriptionKeys: [.camera])
+      usageDescriptionKeys: [XCTUnwrap(UsageDescriptionKey(rawValue: "HostUsageKey"))])
     let types =
       PermissionType.builtIn + [
         .automation(targetApplication: "com.example.target"), .custom(custom),
