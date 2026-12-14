@@ -1,7 +1,6 @@
 //! C ownership and synchronization boundary; native effects never run under this mutex.
 use permissions_core::{
-    Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, Request, Store, StoreRequest, decode,
-    parse_store,
+    Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, Request, Store, decode, parse_store,
 };
 use serde::{Serialize, Serializer};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -10,7 +9,7 @@ use std::sync::Mutex;
 mod windows;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 4u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 5u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -304,39 +303,6 @@ pub unsafe extern "C" fn system_permissions_store_call(
         let store = unsafe { SystemPermissionsStore::borrow(store)? };
         let request = parse_store(unsafe { input(data, len)? })?;
         write_bytes(|serializer| store.lock()?.write_reply(request, serializer))
-    })
-}
-
-/// Applies an `apply` request and returns the snapshot from the same store transaction.
-/// A cancelled request returns JSON null after validation. With
-/// `results_only_when_changed`, returns an array of results in tracking order,
-/// or null when the results are unchanged.
-/// The request uses the same validation, budget and cancellation rules as store_call.
-///
-/// # Safety
-/// Store is live throughout the call. Input is readable for len bytes.
-/// The caller owns the result and must free it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn system_permissions_store_apply_snapshot(
-    store: *mut SystemPermissionsStore,
-    data: *const u8,
-    len: usize,
-    results_only_when_changed: bool,
-) -> *mut SystemPermissionsResult {
-    contained(|| {
-        let store = unsafe { SystemPermissionsStore::borrow(store)? };
-        let StoreRequest::Apply { updates, cancelled } = parse_store(unsafe { input(data, len)? })?
-        else {
-            return Err(Error::InvalidJson);
-        };
-        write_bytes(|serializer| {
-            store.lock()?.write_applied_snapshot(
-                &updates,
-                cancelled,
-                results_only_when_changed,
-                serializer,
-            )
-        })
     })
 }
 

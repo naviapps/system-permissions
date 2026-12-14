@@ -25,6 +25,7 @@ static void copy_store_response(SystemPermissionsStore *store, const char *reque
 }
 
 int main(void) {
+    assert(system_permissions_abi_version() == SYSTEM_PERMISSIONS_ABI_VERSION);
     char response[128];
     copy_response("{\"op\":\"storeBatchLimit\"}", 0, response, sizeof response);
     assert(strcmp(response, "1024") == 0);
@@ -65,7 +66,7 @@ int main(void) {
     assert(strcmp(response, "{\"token\":1}") == 0);
     const char *malformed[] = {
         "{\"op\":\"track\",\"permissions\":[[\"microphone\"]]}",
-        "{\"op\":\"apply\",\"updates\":[[{\"id\":\"camera\"},1,{\"kind\":\"supported\","
+        "{\"op\":\"applyChanges\",\"updates\":[[{\"id\":\"camera\"},1,{\"kind\":\"supported\","
         "\"value\":\"denied\"}]],\"cancelled\":false}",
     };
     for (size_t i = 0; i < sizeof malformed / sizeof malformed[0]; ++i) {
@@ -77,6 +78,13 @@ int main(void) {
     char retained[256];
     copy_store_response(store, "{\"op\":\"snapshot\"}", retained, sizeof retained);
     assert(strcmp(retained, tracked) == 0);
+    const char *change =
+        "{\"op\":\"applyChanges\",\"updates\":[{\"permission\":{\"id\":\"camera\"},\"token\":1,"
+        "\"result\":{\"kind\":\"supported\",\"value\":\"granted\"}}],\"cancelled\":false}";
+    copy_store_response(store, change, response, sizeof response);
+    assert(strstr(response, "\"index\":0") && strstr(response, "\"value\":\"granted\""));
+    copy_store_response(store, change, response, sizeof response);
+    assert(strcmp(response, "[]") == 0);
     copy_store_response(store,
                         "{\"op\":\"admitScoped\",\"permission\":{\"id\":\"camera\"},"
                         "\"options\":{\"kind\":\"photos\",\"photoAccessLevel\":\"addOnly\"},"
@@ -93,6 +101,14 @@ int main(void) {
         store, "{\"op\":\"admit\",\"permission\":{\"id\":\"camera\"},\"kind\":\"refresh\"}",
         response, sizeof response);
     assert(strcmp(response, "{\"token\":2}") == 0);
+    copy_store_response(
+        store,
+        "{\"op\":\"applyChanges\",\"updates\":[{\"permission\":{\"id\":\"camera\"},\"token\":1,"
+        "\"result\":{\"kind\":\"supported\",\"value\":\"denied\"}}],\"cancelled\":false}",
+        response, sizeof response);
+    assert(strcmp(response, "[]") == 0);
+    copy_store_response(store, "{\"op\":\"snapshot\"}", retained, sizeof retained);
+    assert(strstr(retained, "\"value\":\"granted\"") != NULL);
     system_permissions_store_free(store);
     puts("Standalone installed C SystemPermissions consumer passed owned responses, validation and "
          "work admission.");

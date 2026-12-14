@@ -566,43 +566,6 @@ impl Store {
         )
     }
 
-    /// Applies a batch and projects the committed state without cloning the snapshot.
-    /// For fixed tracking, return only changed state as results in tracking order.
-    pub fn apply_snapshot(
-        &mut self,
-        updates: &[Update],
-        cancelled: bool,
-        results_only_when_changed: bool,
-    ) -> Result<Value, Error> {
-        self.write_applied_snapshot(
-            updates,
-            cancelled,
-            results_only_when_changed,
-            serde_json::value::Serializer,
-        )
-    }
-
-    /// Apply and serialize the resulting state directly from the current entries.
-    pub fn write_applied_snapshot<S: Serializer>(
-        &mut self,
-        updates: &[Update],
-        cancelled: bool,
-        results_only_when_changed: bool,
-        serializer: S,
-    ) -> Result<S::Ok, Error> {
-        let outcome = self.apply(updates, cancelled)?;
-        if cancelled || (results_only_when_changed && !outcome.changed) {
-            write_response(serializer, ())
-        } else if results_only_when_changed {
-            write_response(
-                serializer,
-                Sequence(self.values().map(|value| &value.result)),
-            )
-        } else {
-            self.write_snapshot(serializer)
-        }
-    }
-
     pub fn dispatch(&mut self, request: StoreRequest) -> Result<Value, Error> {
         self.write_reply(request, serde_json::value::Serializer)
     }

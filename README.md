@@ -271,7 +271,7 @@ changing tracked results or ordering.
 
 ## Rust and C
 
-The native contract uses ABI 4. Ship the bindings, native library and C header
+The native contract uses ABI 5. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -285,10 +285,9 @@ calls serialize state access and do not call host code while holding a lock.
 Read JSON object members by name. Freeing a store requires exclusive ownership
 and no concurrent callers.
 
-`system_permissions_store_apply_snapshot` accepts the same `apply` request and
-returns the snapshot from the same store transaction. Swift retains a fixed
-tracking order and uses `applyChanges` to receive only the positions and results
-that changed.
+For a fixed tracking order, send `applyChanges` to `system_permissions_store_call`
+to apply a batch and receive only the positions and results that changed in the
+same transaction. The `snapshot` operation reads the full current state separately.
 
 For a private polling store, use `trackObservations` to obtain canonical
 descriptors in tracking order. Submit each validated sample with its position
