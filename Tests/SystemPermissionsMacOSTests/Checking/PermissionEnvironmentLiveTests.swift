@@ -6,7 +6,6 @@ import XCTest
 
 final class PermissionEnvironmentLiveTests: XCTestCase {
   func testEventPostingObservesAndRequestsItsOwnGrant() {
-    XCTAssertEqual(eventPostingAccess(preflight: { .supported(.denied) }), .supported(.denied))
     var requests = 0
     func request() -> PermissionOperationResult<PermissionStatus> {
       requests += 1
@@ -45,6 +44,7 @@ final class PermissionEnvironmentLiveTests: XCTestCase {
     let checker = PermissionChecker()
     let results = await [
       checker.status(for: .accessibility),
+      checker.status(for: .eventPosting),
       checker.status(for: .screenRecording),
       checker.status(for: .camera),
       checker.status(for: .microphone),
@@ -52,7 +52,7 @@ final class PermissionEnvironmentLiveTests: XCTestCase {
       checker.status(for: .notifications),
     ]
 
-    XCTAssertEqual(results.count, 6)
+    XCTAssertEqual(results.count, 7)
     for result in results {
       switch result {
       case .supported(let status):
@@ -67,6 +67,17 @@ final class PermissionEnvironmentLiveTests: XCTestCase {
         XCTFail("Unexpected live status result: \(result)")
       }
     }
+  }
+
+  func testNativeAccessRejectsInvalidInputBeforeRequestingPermissions() async {
+    let checker = PermissionChecker()
+    let wrongOptions = await checker.requestAccess(
+      for: .eventPosting, options: .photos(.addOnly))
+    let invalidTarget = await checker.requestAccess(
+      for: .automation(targetApplication: "invalid target"))
+
+    XCTAssertEqual(wrongOptions, .failed(.invalidOptions))
+    XCTAssertEqual(invalidTarget, .failed(.invalidOptions))
   }
 
   func testNotificationRequestUsesTheStatusObservedAfterAuthorization() async {

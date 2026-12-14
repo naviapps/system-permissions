@@ -12,13 +12,26 @@ extension PermissionEnvironment {
   /// Live implementation backed by system frameworks.
   /// Rust admits each operation before it reaches these providers.
   static let live = PermissionEnvironment(
-    status: { type, options in
+    platform: .macOS,
+    nativeAccess: { type, options, request in
       switch type {
       case .accessibility, .automation, .inputMonitoring, .screenRecording:
-        return macosAccess(type, options: options, request: false)
+        return macosAccess(type, options: options, request: request)
       case .eventPosting:
-        return eventPostingAccess(preflight: { macosAccess(type, options: options, request: false) }
-        )
+        if request {
+          return await MainActor.run {
+            eventPostingAccess(
+              preflight: { macosAccess(type, options: options, request: false) },
+              request: { macosAccess(type, options: options, request: true) })
+          }
+        }
+        return macosAccess(type, options: options, request: false)
+      default:
+        return nil
+      }
+    },
+    status: { type, options in
+      switch type {
       case .camera:
         return .supported(mapAVStatus(AVCaptureDevice.authorizationStatus(for: .video)))
       case .microphone:
@@ -45,14 +58,6 @@ extension PermissionEnvironment {
     },
     requestAccess: { type, options in
       switch type {
-      case .accessibility, .automation, .inputMonitoring, .screenRecording:
-        return macosAccess(type, options: options, request: true)
-      case .eventPosting:
-        return await MainActor.run {
-          eventPostingAccess(
-            preflight: { macosAccess(type, options: options, request: false) },
-            request: { macosAccess(type, options: options, request: true) })
-        }
       case .camera:
         let granted = await AVCaptureDevice.requestAccess(for: .video)
         return .supported(granted ? .granted : .denied)
@@ -103,23 +108,34 @@ extension PermissionEnvironment {
 
 func eventPostingAccess(
   preflight: () -> PermissionOperationResult<PermissionStatus>,
-  request: (() -> PermissionOperationResult<PermissionStatus>)? = nil
+  request: () -> PermissionOperationResult<PermissionStatus>
 ) -> PermissionOperationResult<PermissionStatus> {
   guard !Task.isCancelled else { return .supported(.unknown) }
   let observation = preflight()
   guard !Task.isCancelled else { return .supported(.unknown) }
-  guard observation == .supported(.denied), let request else { return observation }
+  guard observation == .supported(.denied) else { return observation }
   let result = request()
   guard !Task.isCancelled else { return .supported(.unknown) }
   return result
 }
 
-private func macosAccess(_ type: PermissionType, options: PermissionOptions, request: Bool)
+private func macosAccess(_ type: PermissionType, options: PermissionOptions?, request: Bool)
   -> PermissionOperationResult<PermissionStatus>
 {
-  (try? NativePermissions.call([
-    "op": "macosAccess", "permission": type.descriptor, "options": options, "request": request,
-  ])) ?? .failed(.apiUnavailable)
+  guard !Task.isCancelled else { return .supported(.unknown) }
+  var input: [String: any Encodable] = [
+    "op": "macosAccess", "permission": type.descriptor, "request": request,
+  ]
+  if let options { input["options"] = options }
+  do {
+    return try NativePermissions.call(input)
+  } catch let failure as NativePermissions.Failure
+    where failure.code == "invalidTargetApplication" || failure.code == "inputTooLarge"
+  {
+    return .failed(.invalidOptions)
+  } catch {
+    return .failed(.apiUnavailable)
+  }
 }
 
 private func requestAccess(_ request: () async throws -> Bool)

@@ -27,15 +27,16 @@ const PROCESS_NOT_FOUND: i32 = -600; // procNotFound in MacErrors.h.
 /// Observe or explicitly request Accessibility, Automation, Input Monitoring,
 /// event posting or Screen Recording on the calling thread. Other permissions
 /// use their framework-specific adapters. Keep Automation off the main thread.
+/// Omitted options use the platform defaults.
 /// Before requesting event posting, the host checks whether a grant exists and
 /// whether the request is still wanted.
 pub fn access(
     permission: &Descriptor,
-    options: &Options,
+    options: Option<&Options>,
     request: bool,
 ) -> Result<PermissionResult, Error> {
     if let AccessAdmission::Complete { result } =
-        admit_access(permission, Platform::Macos, request, Some(options))?
+        admit_access(permission, Platform::Macos, request, options)?
     {
         return Ok(result);
     }

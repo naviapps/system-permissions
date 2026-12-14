@@ -49,7 +49,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         let permission = Descriptor::built_in("input_monitoring").unwrap();
-        let status = system_permissions_macos::access(&permission, &Options::None, false).unwrap();
+        let status = system_permissions_macos::access(&permission, None, false).unwrap();
         assert!(matches!(
             status,
             PermissionResult::Supported {

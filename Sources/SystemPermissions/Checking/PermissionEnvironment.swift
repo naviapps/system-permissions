@@ -7,14 +7,14 @@ public struct PermissionEnvironment: Sendable {
   /// Platform whose permission metadata describes the injected effects.
   public let platform: PermissionPlatform
 
-  private let statusHandler:
-    @Sendable (PermissionType, PermissionOptions) async -> PermissionOperationResult<
+  package typealias NativeAccess =
+    @Sendable (PermissionType, PermissionOptions?, Bool) async -> PermissionOperationResult<
       PermissionStatus
-    >
-  private let requestAccessHandler:
-    @Sendable (PermissionType, PermissionOptions) async -> PermissionOperationResult<
-      PermissionStatus
-    >
+    >?
+
+  private let accessHandler:
+    @Sendable (PermissionType, PermissionOptions?, Bool) async
+      -> PermissionOperationResult<PermissionStatus>
   private let openURLHandler: @MainActor @Sendable (URL) -> Bool
 
   /// Creates a macOS environment from side-effect closures.
@@ -41,24 +41,53 @@ public struct PermissionEnvironment: Sendable {
       PermissionOperationResult<PermissionStatus>,
     openURL: @escaping @MainActor @Sendable (URL) -> Bool
   ) {
+    self.init(
+      platform: platform, nativeAccess: nil, status: status,
+      requestAccess: requestAccess, openURL: openURL)
+  }
+
+  /// Native adapters may complete a permission that they admit and execute in one call.
+  package init(
+    platform: PermissionPlatform,
+    nativeAccess: NativeAccess?,
+    status:
+      @escaping @Sendable (PermissionType, PermissionOptions) async
+      -> PermissionOperationResult<PermissionStatus>,
+    requestAccess:
+      @escaping @Sendable (PermissionType, PermissionOptions) async
+      -> PermissionOperationResult<PermissionStatus>,
+    openURL: @escaping @MainActor @Sendable (URL) -> Bool
+  ) {
     self.platform = platform
-    self.statusHandler = status
-    self.requestAccessHandler = requestAccess
+    self.accessHandler = { type, options, request in
+      if let nativeAccess, let result = await nativeAccess(type, options, request) {
+        return result
+      }
+      guard !Task.isCancelled else { return .supported(.unknown) }
+      var input: [String: any Encodable] = [
+        "op": "admitAccess", "platform": platform.rawValue, "request": request,
+        "permission": type.descriptor,
+      ]
+      if let options { input["options"] = options }
+      guard let admission = try? NativePermissions.call(input, as: AccessAdmission.self) else {
+        return .failed(.invalidOptions)
+      }
+      guard !Task.isCancelled else { return .supported(.unknown) }
+      if let completed = admission.result { return completed }
+      guard let options = admission.options else { return .failed(.invalidOptions) }
+      let provider = request ? requestAccess : status
+      let result = await provider(type, options)
+      return Task.isCancelled ? .supported(.unknown) : result.validatedForState()
+    }
     self.openURLHandler = openURL
   }
 
-  func status(
+  func access(
     for type: PermissionType,
-    options: PermissionOptions
+    options: PermissionOptions?,
+    request: Bool
   ) async -> PermissionOperationResult<PermissionStatus> {
-    await statusHandler(type, options)
-  }
-
-  func requestAccess(
-    for type: PermissionType,
-    options: PermissionOptions
-  ) async -> PermissionOperationResult<PermissionStatus> {
-    await requestAccessHandler(type, options)
+    await accessHandler(type, options, request)
   }
 
   @MainActor
@@ -66,4 +95,9 @@ public struct PermissionEnvironment: Sendable {
     try Task.checkCancellation()
     return openURLHandler(url)
   }
+}
+
+private struct AccessAdmission: Decodable {
+  let options: PermissionOptions?
+  let result: PermissionOperationResult<PermissionStatus>?
 }

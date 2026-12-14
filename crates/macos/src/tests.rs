@@ -29,7 +29,7 @@ fn invalid_options_are_rejected_before_native_requests() {
         notification_options: 1,
     };
     assert_eq!(
-        access(&permission, &options, true).unwrap(),
+        access(&permission, Some(&options), true).unwrap(),
         PermissionResult::Failed {
             error: OperationError::InvalidOptions
         }

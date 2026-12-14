@@ -75,31 +75,10 @@ public struct PermissionChecker: PermissionChecking {
     _ type: PermissionType, options: PermissionOptions?, request: Bool
   ) async -> PermissionOperationResult<PermissionStatus> {
     guard !Task.isCancelled else { return .supported(.unknown) }
-    var input: [String: any Encodable] = [
-      "op": "admitAccess", "platform": platform.rawValue, "request": request,
-      "permission": type.descriptor,
-    ]
-    if let options { input["options"] = options }
-    guard let admission = try? NativePermissions.call(input, as: AccessAdmission.self) else {
-      return .failed(.invalidOptions)
-    }
+    let result = await environment.access(for: type, options: options, request: request)
     guard !Task.isCancelled else { return .supported(.unknown) }
-    if let completed = admission.result { return completed }
-    guard let options = admission.options else { return .failed(.invalidOptions) }
-    let result =
-      if request {
-        await environment.requestAccess(for: type, options: options)
-      } else {
-        await environment.status(for: type, options: options)
-      }
-    guard !Task.isCancelled else { return .supported(.unknown) }
-    return result.validatedForState()
+    return result
   }
-}
-
-private struct AccessAdmission: Decodable {
-  let options: PermissionOptions?
-  let result: PermissionOperationResult<PermissionStatus>?
 }
 
 private struct SettingsAdmission: Decodable {

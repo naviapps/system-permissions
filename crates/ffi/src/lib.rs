@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod platform;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 7u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 8u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -132,7 +132,8 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 /// operations run on the calling thread outside any store lock and are unavailable
 /// on other platforms. The operations are listed below.
 ///
-/// - `macosAccess {permission,options,request}` returns the macOS status.
+/// - `macosAccess {permission,options?,request}` admits the operation, selects
+///   defaults for omitted options and returns the macOS status.
 ///   Use `request: false` for passive checks. The caller schedules explicit prompts.
 /// - `windowsStatus {permission,options}` returns a status result.
 /// - `windowsRequest {permission,options}` returns `{result:status result}`.

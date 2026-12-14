@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize, Serializer};
 pub(super) enum NativeCommand {
     MacosAccess {
         permission: Descriptor,
-        options: Options,
+        options: Option<Options>,
         request: bool,
     },
     WindowsStatus(Arguments),
@@ -35,7 +35,7 @@ impl NativeCommand {
                 permission,
                 options,
                 request,
-            } => macos_access(&permission, &options, request)?
+            } => macos_access(&permission, options.as_ref(), request)?
                 .serialize(serializer)
                 .map_err(|_| Error::Panic),
             Self::WindowsStatus(arguments) => {
@@ -57,10 +57,10 @@ use system_permissions_macos::access as macos_access;
 #[cfg(not(target_os = "macos"))]
 fn macos_access(
     permission: &Descriptor,
-    options: &Options,
+    options: Option<&Options>,
     _request: bool,
 ) -> Result<PermissionResult, Error> {
-    options.validate_for(permission)?;
+    options.unwrap_or(&Options::None).validate_for(permission)?;
     Ok(PermissionResult::Failed {
         error: permissions_core::OperationError::ApiUnavailable,
     })

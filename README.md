@@ -52,7 +52,8 @@ request for a stopped target still returns `.failed(.apiUnavailable)`.
 
 The `system-permissions-macos` crate owns synchronous Accessibility, Automation,
 Input Monitoring, event posting and Screen Recording calls. C hosts call
-`macosAccess` with `permission`, `options` and an explicit `request` flag.
+`macosAccess` with `permission` and an explicit `request` flag. The same call
+admits the operation and selects defaults when `options` is omitted.
 An observation uses `request: false`. Schedule Automation calls off the main
 thread. The Swift adapter schedules event-posting requests on the main actor
 after checking for an existing grant and cancellation. Its Settings action opens
@@ -278,7 +279,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 7. Ship the bindings, native library and C header
+The native contract uses ABI 8. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
