@@ -58,7 +58,7 @@ public enum PermissionStatusObserver {
   ) -> AsyncStream<Update> {
     observe(
       for: types, using: checker, pollingInterval: pollingInterval,
-      options: options ?? { $0.defaultOptions(on: checker.platform) }, event: makeUpdate)
+      options: options, event: makeUpdate)
   }
 
   /// Builds a sample stream that throws `PermissionContractError` when Rust rejects
@@ -73,7 +73,7 @@ public enum PermissionStatusObserver {
   ) -> AsyncThrowingStream<Update, any Error> {
     observeThrowing(
       for: types, using: checker, pollingInterval: pollingInterval,
-      options: options ?? { $0.defaultOptions(on: checker.platform) }, event: makeUpdate)
+      options: options, event: makeUpdate)
   }
 
   /// Builds a stream of differences between consecutive polls, skipping initial samples.
@@ -94,7 +94,7 @@ public enum PermissionStatusObserver {
   ) -> AsyncStream<Change> {
     observe(
       for: types, using: checker, pollingInterval: pollingInterval,
-      options: options ?? { $0.defaultOptions(on: checker.platform) }, event: makeChange)
+      options: options, event: makeChange)
   }
 
   /// Builds a change stream that throws `PermissionContractError` when Rust rejects
@@ -109,7 +109,7 @@ public enum PermissionStatusObserver {
   ) -> AsyncThrowingStream<Change, any Error> {
     observeThrowing(
       for: types, using: checker, pollingInterval: pollingInterval,
-      options: options ?? { $0.defaultOptions(on: checker.platform) }, event: makeChange)
+      options: options, event: makeChange)
   }
 
   private typealias EventProvider<Event> =
@@ -131,7 +131,7 @@ public enum PermissionStatusObserver {
     for types: [PermissionType],
     using checker: any PermissionStatusChecking,
     pollingInterval: Duration,
-    options: @Sendable @escaping (PermissionType) -> PermissionOptions,
+    options: (@Sendable (PermissionType) -> PermissionOptions)?,
     event: @escaping EventProvider<Event>
   ) -> AsyncStream<Event> {
     guard let observation = try? PermissionStatusObservation.prepare(types) else {
@@ -157,7 +157,7 @@ public enum PermissionStatusObserver {
     for types: [PermissionType],
     using checker: any PermissionStatusChecking,
     pollingInterval: Duration,
-    options: @Sendable @escaping (PermissionType) -> PermissionOptions,
+    options: (@Sendable (PermissionType) -> PermissionOptions)?,
     event: @escaping EventProvider<Event>
   ) -> AsyncThrowingStream<Event, any Error> {
     let observation: PermissionStatusObservation.Prepared?
@@ -191,7 +191,7 @@ public enum PermissionStatusObserver {
     _ observation: PermissionStatusObservation.Prepared,
     using checker: any PermissionStatusChecking,
     pollingInterval: Duration,
-    options: @Sendable (PermissionType) -> PermissionOptions,
+    options: (@Sendable (PermissionType) -> PermissionOptions)?,
     event: EventProvider<Event>,
     emit: @Sendable (Event) -> Void
   ) async throws {
@@ -200,9 +200,14 @@ public enum PermissionStatusObserver {
     while !Task.isCancelled {
       for (index, type) in observation.types.enumerated() {
         guard !Task.isCancelled else { return }
-        let selectedOptions = options(type)
-        guard !Task.isCancelled else { return }
-        let result = await checker.status(for: type, options: selectedOptions)
+        let result: PermissionOperationResult<PermissionStatus>
+        if let options {
+          let selectedOptions = options(type)
+          guard !Task.isCancelled else { return }
+          result = await checker.status(for: type, options: selectedOptions)
+        } else {
+          result = await checker.status(for: type)
+        }
         guard !Task.isCancelled else { return }
         let previous = try observation.state.recordTransition(at: index, result: result)
         if let value = event(type, previous, result) {

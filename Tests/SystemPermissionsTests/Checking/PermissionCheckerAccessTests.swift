@@ -2,15 +2,17 @@ import SystemPermissions
 import XCTest
 
 final class PermissionCheckerAccessTests: XCTestCase {
-  func testAccessUsesExplicitOptions() async {
+  func testAccessDistinguishesExplicitOptionsFromDefaults() async {
     for operation in AccessOperation.allCases {
       let recorder = InvocationRecorder()
       let checker = operation.checker { await recorder.grant($0, $1) }
       let notificationOptions: NotificationRequestOptions =
         operation == .status ? .init(rawValue: .max) : [.alert]
-      let types: [PermissionType] = [.notifications, .photos, .notifications]
-      let options: [PermissionOptions] = [
-        .notifications(notificationOptions), .photos(.addOnly), .none,
+      let types: [PermissionType] = [
+        .notifications, .photos, .notifications, .notifications, .photos,
+      ]
+      let options: [PermissionOptions?] = [
+        .notifications(notificationOptions), .photos(.addOnly), PermissionOptions.none, nil, nil,
       ]
 
       for (type, option) in zip(types, options) {
@@ -19,7 +21,13 @@ final class PermissionCheckerAccessTests: XCTestCase {
       }
       let invocations = await recorder.invocations
       XCTAssertEqual(invocations.map(\.type), types, "\(operation)")
-      XCTAssertEqual(invocations.map(\.options), options, "\(operation)")
+      XCTAssertEqual(
+        invocations.map(\.options),
+        [
+          .notifications(notificationOptions), .photos(.addOnly), .none,
+          .notifications(.default), .photos(.default),
+        ],
+        "\(operation)")
     }
   }
 
@@ -141,11 +149,13 @@ private enum AccessOperation: String, CaseIterable {
   }
 
   func check(
-    _ checker: PermissionChecker, _ type: PermissionType, options: PermissionOptions = .none
+    _ checker: any PermissionChecking, _ type: PermissionType, options: PermissionOptions? = nil
   ) async -> PermissionOperationResult<PermissionStatus> {
-    switch self {
-    case .status: await checker.status(for: type, options: options)
-    case .request: await checker.requestAccess(for: type, options: options)
+    switch (self, options) {
+    case (.status, let options?): await checker.status(for: type, options: options)
+    case (.status, nil): await checker.status(for: type)
+    case (.request, let options?): await checker.requestAccess(for: type, options: options)
+    case (.request, nil): await checker.requestAccess(for: type)
     }
   }
 }

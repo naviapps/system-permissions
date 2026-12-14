@@ -7,6 +7,9 @@ public protocol PermissionStatusChecking: Sendable {
   /// Returns the current status for a permission type.
   func status(for type: PermissionType, options: PermissionOptions) async
     -> PermissionOperationResult<PermissionStatus>
+
+  /// Returns the current status using the default options for this platform.
+  func status(for type: PermissionType) async -> PermissionOperationResult<PermissionStatus>
 }
 
 /// Contract for permission status, request, and System Settings opening behavior.
@@ -14,6 +17,10 @@ public protocol PermissionChecking: PermissionStatusChecking {
   /// Requests access and returns the resulting status.
   func requestAccess(for type: PermissionType, options: PermissionOptions) async
     -> PermissionOperationResult<PermissionStatus>
+
+  /// Requests access using the default options for this platform.
+  func requestAccess(for type: PermissionType) async -> PermissionOperationResult<PermissionStatus>
+
   /// Validates a Settings request before invoking effects and throws when cancelled.
   func openSystemSettings(for type: PermissionType, options: PermissionOptions) async throws
     -> PermissionOperationResult<Bool>
@@ -25,7 +32,10 @@ extension PermissionStatusChecking {
   /// Convenience overload that uses the default options for the permission type.
   public func status(for type: PermissionType) async -> PermissionOperationResult<PermissionStatus>
   {
-    await status(for: type, options: type.defaultOptions(on: platform))
+    guard !Task.isCancelled else { return .supported(.unknown) }
+    let options = type.defaultOptions(on: platform)
+    guard !Task.isCancelled else { return .supported(.unknown) }
+    return await status(for: type, options: options)
   }
 }
 

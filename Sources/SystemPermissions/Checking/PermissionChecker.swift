@@ -13,9 +13,13 @@ public struct PermissionChecker: PermissionChecking {
     for type: PermissionType,
     options: PermissionOptions
   ) async -> PermissionOperationResult<PermissionStatus> {
-    await check(type, options: options, request: false) {
-      await environment.status(for: type, options: $0)
-    }
+    await check(type, options: options, request: false)
+  }
+
+  /// Returns the current status with the defaults selected during admission.
+  public func status(for type: PermissionType) async -> PermissionOperationResult<PermissionStatus>
+  {
+    await check(type, options: nil, request: false)
   }
 
   /// Requests access to a permission type.
@@ -23,9 +27,14 @@ public struct PermissionChecker: PermissionChecking {
     for type: PermissionType,
     options: PermissionOptions
   ) async -> PermissionOperationResult<PermissionStatus> {
-    await check(type, options: options, request: true) {
-      await environment.requestAccess(for: type, options: $0)
-    }
+    await check(type, options: options, request: true)
+  }
+
+  /// Requests access with the defaults selected during admission.
+  public func requestAccess(for type: PermissionType) async
+    -> PermissionOperationResult<PermissionStatus>
+  {
+    await check(type, options: nil, request: true)
   }
 
   /// Opens the Rust-validated Settings destination with cancellation checks.
@@ -50,22 +59,26 @@ public struct PermissionChecker: PermissionChecking {
   }
 
   private func check(
-    _ type: PermissionType, options: PermissionOptions, request: Bool,
-    effect: (PermissionOptions) async -> PermissionOperationResult<PermissionStatus>
+    _ type: PermissionType, options: PermissionOptions?, request: Bool
   ) async -> PermissionOperationResult<PermissionStatus> {
     guard !Task.isCancelled else { return .supported(.unknown) }
-    guard
-      let admission = try? NativePermissions.call(
-        [
-          "op": "admitAccess", "platform": platform.rawValue, "request": request,
-          "permission": type.descriptor,
-          "options": options,
-        ], as: AccessAdmission.self)
-    else { return .failed(.invalidOptions) }
+    var input: [String: any Encodable] = [
+      "op": "admitAccess", "platform": platform.rawValue, "request": request,
+      "permission": type.descriptor,
+    ]
+    if let options { input["options"] = options }
+    guard let admission = try? NativePermissions.call(input, as: AccessAdmission.self) else {
+      return .failed(.invalidOptions)
+    }
     guard !Task.isCancelled else { return .supported(.unknown) }
     if let completed = admission.result { return completed }
     guard let options = admission.options else { return .failed(.invalidOptions) }
-    let result = await effect(options)
+    let result =
+      if request {
+        await environment.requestAccess(for: type, options: options)
+      } else {
+        await environment.status(for: type, options: options)
+      }
     guard !Task.isCancelled else { return .supported(.unknown) }
     return result.validatedForState()
   }

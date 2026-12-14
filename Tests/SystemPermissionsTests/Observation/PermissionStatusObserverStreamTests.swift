@@ -28,6 +28,32 @@ final class PermissionStatusObserverStreamTests: XCTestCase {
     XCTAssertEqual(updates, [.init(type: .camera, result: .failed(.apiUnavailable))])
   }
 
+  func testPollingUsesDefaultStatusOnlyWhenNoOptionsAreSupplied() async {
+    struct Checker: PermissionStatusChecking {
+      func status(for type: PermissionType) async -> PermissionOperationResult<PermissionStatus> {
+        XCTAssertEqual(type, .photos)
+        return .supported(.granted)
+      }
+
+      func status(for type: PermissionType, options: PermissionOptions) async
+        -> PermissionOperationResult<PermissionStatus>
+      {
+        XCTAssertEqual(type, .photos)
+        XCTAssertEqual(options, .photos(.addOnly))
+        return .supported(.denied)
+      }
+    }
+
+    let checker = Checker()
+    let defaults = await collect(
+      PermissionStatusObserver.updates(for: [.photos], using: checker), count: 1)
+    let explicit = await collect(
+      PermissionStatusObserver.updates(for: [.photos], using: checker) { _ in .photos(.addOnly) },
+      count: 1)
+    XCTAssertEqual(defaults, [.init(type: .photos, result: .supported(.granted))])
+    XCTAssertEqual(explicit, [.init(type: .photos, result: .supported(.denied))])
+  }
+
   func testLongPollingIntervalStaysCancellable() async {
     let checker = SequenceChecker(sequences: [.camera: [.supported(.granted)]])
     let initial = expectation(description: "delivers the initial sample")

@@ -186,10 +186,12 @@ authorization settings, including `provisional` authorization.
 
 `PermissionStatusObserver` requires only `PermissionStatusChecking`.
 A custom status provider implements
-`status(for:options:)` without request or Settings methods; the protocol also supplies
-`status(for:)` using Rust's default options for the checker's platform. Custom
-status providers default to macOS and can specify a `platform`. Status checks
-must never prompt or open Settings. `PermissionChecking` inherits this capability
+`status(for:options:)` without request or Settings methods. The protocol provides
+`status(for:)` using Rust's default options for the checker's platform. When no
+options are supplied, polling calls `status(for:)` and `PermissionChecker` selects
+the defaults in the same Rust admission used for direct access. Explicit options
+reach the provider as supplied. Custom status providers default to macOS and can
+specify a `platform`. Status checks must never prompt or open Settings. `PermissionChecking` inherits this capability
 and adds explicit request and Settings operations, so `PermissionChecker`
 supports both observation and interactive workflows.
 
