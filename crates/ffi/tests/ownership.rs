@@ -108,6 +108,15 @@ fn status_and_settings_results_have_distinct_supported_payloads() {
 }
 
 #[test]
+fn macos_callback_status_maintains_the_native_status_domain() {
+    let input = r#"{"op":"macosCallbackStatus","permission":"notifications","status":3}"#;
+    #[cfg(target_os = "macos")]
+    expect_wire(input, 0, r#"{"kind":"supported","value":"provisional"}"#);
+    #[cfg(not(target_os = "macos"))]
+    expect_wire(input, 0, r#"{"kind":"failed","error":"apiUnavailable"}"#);
+}
+
+#[test]
 fn unsupported_and_failed_results_keep_their_payload_without_granting_access() {
     for result in [
         r#"{"error":"invalidOptions","kind":"failed"}"#,

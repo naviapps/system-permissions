@@ -50,10 +50,15 @@ On macOS, a passive Automation check returns `.supported(.unknown)` when the
 target is not running. It does not launch the target or prompt. An explicit
 request for a stopped target still returns `.failed(.apiUnavailable)`.
 
-The `system-permissions-macos` crate owns synchronous Accessibility, Automation,
-Input Monitoring, event posting and Screen Recording calls. C hosts call
+The `system-permissions-macos` crate owns synchronous status checks for
+Accessibility, Automation, Input Monitoring, event posting, Screen Recording,
+camera, microphone, contacts, calendars, reminders, photos and speech recognition.
+It also handles explicit requests for Accessibility, Automation, Input Monitoring,
+event posting and Screen Recording. C hosts call
 `macosAccess` with `permission` and an explicit `request` flag. The same call
 admits the operation and selects defaults when `options` is omitted.
+The Swift adapter awaits asynchronous Apple frameworks and delegates status
+interpretation for Photos, Speech and User Notifications to Rust.
 An observation uses `request: false`. Schedule Automation calls off the main
 thread. The Swift adapter schedules event-posting requests on the main actor
 after checking for an existing grant and cancellation. Its Settings action opens

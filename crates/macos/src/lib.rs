@@ -19,14 +19,18 @@ use permissions_core::{
     Status, admit_access,
 };
 
+mod authorization;
+pub use authorization::callback_status;
+
 const API_UNAVAILABLE: PermissionResult = PermissionResult::Failed {
     error: OperationError::ApiUnavailable,
 };
 const PROCESS_NOT_FOUND: i32 = -600; // procNotFound in MacErrors.h.
 
-/// Observe or explicitly request Accessibility, Automation, Input Monitoring,
-/// event posting or Screen Recording on the calling thread. Other permissions
-/// use their framework-specific adapters. Keep Automation off the main thread.
+/// Observe system permission status on the calling thread. Also supports explicit
+/// requests for Accessibility, Automation, Input Monitoring, event posting and
+/// Screen Recording. Other requests and notifications use asynchronous framework
+/// callbacks. Keep Automation off the main thread.
 /// Omitted options use the platform defaults.
 /// Before requesting event posting, the host checks whether a grant exists and
 /// whether the request is still wanted.
@@ -35,11 +39,10 @@ pub fn access(
     options: Option<&Options>,
     request: bool,
 ) -> Result<PermissionResult, Error> {
-    if let AccessAdmission::Complete { result } =
-        admit_access(permission, Platform::Macos, request, options)?
-    {
-        return Ok(result);
-    }
+    let options = match admit_access(permission, Platform::Macos, request, options)? {
+        AccessAdmission::Complete { result } => return Ok(result),
+        AccessAdmission::Proceed { options } => options,
+    };
     let granted = match (permission.id.as_str(), request) {
         ("accessibility", false) => {
             // SAFETY: This query takes no arguments and has no thread affinity.
@@ -59,6 +62,7 @@ pub fn access(
                 .ok_or(Error::InvalidTargetApplication)?;
             return Ok(automation_access(target, prompt));
         }
+        (permission, false) => return Ok(authorization::observe(permission, options)),
         _ => return Ok(API_UNAVAILABLE),
     };
     Ok(PermissionResult::Supported {

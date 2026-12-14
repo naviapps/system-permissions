@@ -17,6 +17,8 @@ extension PermissionEnvironment {
       switch type {
       case .accessibility, .automation, .inputMonitoring, .screenRecording:
         return macosAccess(type, options: options, request: request)
+      case .camera, .microphone, .contacts, .calendars, .reminders, .photos, .speechRecognition:
+        return request ? nil : macosAccess(type, options: options, request: false)
       case .eventPosting:
         if request {
           return await MainActor.run {
@@ -30,31 +32,11 @@ extension PermissionEnvironment {
         return nil
       }
     },
-    status: { type, options in
-      switch type {
-      case .camera:
-        return .supported(mapAVStatus(AVCaptureDevice.authorizationStatus(for: .video)))
-      case .microphone:
-        return .supported(mapAVStatus(AVCaptureDevice.authorizationStatus(for: .audio)))
-      case .contacts:
-        return .supported(mapCNStatus(CNContactStore.authorizationStatus(for: .contacts)))
-      case .calendars:
-        return .supported(mapEKStatus(EKEventStore.authorizationStatus(for: .event)))
-      case .reminders:
-        return .supported(mapEKStatus(EKEventStore.authorizationStatus(for: .reminder)))
-      case .photos:
-        let accessLevel = resolvedPhotoAccessLevel(options)
-        return .supported(
-          mapPHStatus(PHPhotoLibrary.authorizationStatus(for: accessLevel.systemValue)))
-      case .speechRecognition:
-        return .supported(mapSpeechStatus(SFSpeechRecognizer.authorizationStatus()))
-      case .notifications:
-        guard canUseUserNotificationCenter() else { return .failed(.apiUnavailable) }
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        return .supported(mapNotificationStatus(settings.authorizationStatus))
-      default:
-        return .unsupported(type.capability)
-      }
+    status: { type, _ in
+      guard type == .notifications else { return .unsupported(type.capability) }
+      guard canUseUserNotificationCenter() else { return .failed(.apiUnavailable) }
+      let settings = await UNUserNotificationCenter.current().notificationSettings()
+      return callbackStatus(.notifications, settings.authorizationStatus.rawValue)
     },
     requestAccess: { type, options in
       switch type {
@@ -73,14 +55,14 @@ extension PermissionEnvironment {
       case .photos:
         let accessLevel = resolvedPhotoAccessLevel(options)
         let status = await PHPhotoLibrary.requestAuthorization(for: accessLevel.systemValue)
-        return .supported(mapPHStatus(status))
+        return callbackStatus(.photos, status.rawValue)
       case .speechRecognition:
         let status = await withCheckedContinuation { continuation in
           SFSpeechRecognizer.requestAuthorization { status in
             continuation.resume(returning: status)
           }
         }
-        return .supported(mapSpeechStatus(status))
+        return callbackStatus(.speechRecognition, status.rawValue)
       case .notifications:
         guard canUseUserNotificationCenter() else { return .failed(.apiUnavailable) }
         return await requestNotificationAccess(
@@ -149,94 +131,12 @@ private func requestAccess(_ request: () async throws -> Bool)
   }
 }
 
-private func mapAVStatus(_ status: AVAuthorizationStatus) -> PermissionStatus {
-  switch status {
-  case .authorized:
-    return .granted
-  case .denied:
-    return .denied
-  case .restricted:
-    return .restricted
-  case .notDetermined:
-    return .notDetermined
-  @unknown default:
-    return .unknown
-  }
-}
-
-private func mapCNStatus(_ status: CNAuthorizationStatus) -> PermissionStatus {
-  switch status {
-  case .authorized:
-    return .granted
-  case .denied:
-    return .denied
-  case .restricted:
-    return .restricted
-  case .notDetermined:
-    return .notDetermined
-  @unknown default:
-    return .unknown
-  }
-}
-
-private func mapEKStatus(_ status: EKAuthorizationStatus) -> PermissionStatus {
-  switch status {
-  case .authorized, .fullAccess:
-    .granted
-  case .writeOnly:
-    .limited
-  case .denied:
-    .denied
-  case .restricted:
-    .restricted
-  case .notDetermined:
-    .notDetermined
-  @unknown default:
-    .unknown
-  }
-}
-
-private func mapPHStatus(_ status: PHAuthorizationStatus) -> PermissionStatus {
-  switch status {
-  case .authorized:
-    .granted
-  case .limited:
-    .limited
-  case .denied:
-    .denied
-  case .restricted:
-    .restricted
-  case .notDetermined:
-    .notDetermined
-  @unknown default:
-    .unknown
-  }
-}
-
-private func mapSpeechStatus(_ status: SFSpeechRecognizerAuthorizationStatus) -> PermissionStatus {
-  switch status {
-  case .authorized:
-    .granted
-  case .denied:
-    .denied
-  case .restricted:
-    .restricted
-  case .notDetermined:
-    .notDetermined
-  @unknown default:
-    .unknown
-  }
-}
-
-private func mapNotificationStatus(_ status: UNAuthorizationStatus) -> PermissionStatus {
-  switch status {
-  case .authorized: .granted
-  case .provisional: .provisional
-  case .ephemeral: .ephemeral
-  case .denied: .denied
-  case .notDetermined: .notDetermined
-  @unknown default: .unknown
-  }
+private func callbackStatus(_ type: PermissionType, _ status: Int)
+  -> PermissionOperationResult<PermissionStatus>
+{
+  (try? NativePermissions.call([
+    "op": "macosCallbackStatus", "permission": type.id, "status": status,
+  ])) ?? .failed(.apiUnavailable)
 }
 
 func requestNotificationAccess(
@@ -244,12 +144,12 @@ func requestNotificationAccess(
   status: @Sendable () async -> UNAuthorizationStatus,
   request: @Sendable (UNAuthorizationOptions) async throws -> Bool
 ) async -> PermissionOperationResult<PermissionStatus> {
-  let current = mapNotificationStatus(await status())
-  guard current != .unknown else { return .failed(.apiUnavailable) }
-  guard current == .notDetermined else { return .supported(current) }
+  let current = callbackStatus(.notifications, await status().rawValue)
+  guard current != .supported(.unknown) else { return .failed(.apiUnavailable) }
+  guard current == .supported(.notDetermined) else { return current }
   do {
     _ = try await request(options.systemValue)
-    return .supported(mapNotificationStatus(await status()))
+    return callbackStatus(.notifications, await status().rawValue)
   } catch {
     return .failed(.apiUnavailable)
   }

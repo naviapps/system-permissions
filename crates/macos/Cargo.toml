@@ -13,6 +13,15 @@ objc2-application-services = { version = "=0.3.2", default-features = false, fea
   "HIServices",
   "AXUIElement",
 ] }
+objc2-av-foundation = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "AVCaptureDevice",
+  "AVMediaFormat",
+] }
+objc2-contacts = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "CNContactStore",
+] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
   "std",
   "CFDictionary",
@@ -30,9 +39,26 @@ objc2-core-services = { version = "=0.3.2", default-features = false, features =
   "AEDataModel",
   "AppleEvents",
 ] }
+objc2-event-kit = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "EKEventStore",
+  "EKTypes",
+] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
   "std",
   "NSAppleEventDescriptor",
   "NSString",
   "objc2-core-services",
+] }
+objc2-photos = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "PHPhotoLibrary",
+] }
+objc2-speech = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "SFSpeechRecognizer",
+] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "UNNotificationSettings",
 ] }

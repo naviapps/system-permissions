@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod platform;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 8u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 9u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -135,6 +135,9 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 /// - `macosAccess {permission,options?,request}` admits the operation, selects
 ///   defaults for omitted options and returns the macOS status.
 ///   Use `request: false` for passive checks. The caller schedules explicit prompts.
+/// - `macosCallbackStatus {permission,status}` interprets a signed raw
+///   authorization enum from a `photos`, `speech_recognition` or `notifications`
+///   callback. It returns a status result without querying the OS.
 /// - `windowsStatus {permission,options}` returns a status result.
 /// - `windowsRequest {permission,options}` returns `{result:status result}`.
 ///   Desktop Windows reports direct requests as unsupported without calling the OS.
