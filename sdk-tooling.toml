@@ -1,5 +1,5 @@
 [tooling]
-revision = "ef759b318469ba6e14730ab5a59cbfc883ba8c47"
+revision = "a7286edc7ac275729b97601011c83ee8761c2683"
 
 [[native.artifacts]]
 id = "sdk"
@@ -12,7 +12,7 @@ inputs = ["Package.swift", "Sources", "Artifacts", "ThirdParty"]
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/system-permissions.git"
-rust_packages = ["system-permissions"]
+rust_packages = ["system-permissions", "system-permissions-macos"]
 
 [checks.rust_c.c]
 framework = "Artifacts/CSystemPermissions.xcframework/macos-arm64_x86_64/CSystemPermissions.framework"

@@ -50,11 +50,13 @@ On macOS, a passive Automation check returns `.supported(.unknown)` when the
 target is not running. It does not launch the target or prompt. An explicit
 request for a stopped target still returns `.failed(.apiUnavailable)`.
 
-On macOS, `.accessibility` reports `AXIsProcessTrusted()`, `.inputMonitoring`
-reports `CGPreflightListenEventAccess()`, and `.eventPosting` reports
-`CGPreflightPostEventAccess()`. An explicit event-posting request prompts only
-when the check reports no grant. Its Settings action opens the System Settings
-app, and `PermissionChecker.openSystemSettingsApp()` offers that destination to
+The `system-permissions-macos` crate owns synchronous Accessibility, Automation,
+Input Monitoring, event posting and Screen Recording calls. C hosts call
+`macosAccess` with `permission`, `options` and an explicit `request` flag.
+An observation uses `request: false`. Schedule Automation calls off the main
+thread. The Swift adapter schedules event-posting requests on the main actor
+after checking for an existing grant and cancellation. Its Settings action opens
+the System Settings app, and `PermissionChecker.openSystemSettingsApp()` offers that destination to
 hosts independently. Event-posting permission is unsupported on Windows.
 Treat these statuses as process-wide observations and handle failures for each
 target operation.
@@ -272,14 +274,18 @@ changing tracked results or ordering.
 
 ## Rust and C
 
-The native contract uses ABI 6. Ship the bindings, native library and C header
+The objc2 notice manifest records the registry archive checksums and the upstream
+revision for each archive. The distributed crates use the terms in
+[the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
+
+The native contract uses ABI 7. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
 `system_permissions_result_view` to borrow the status, bytes and length together.
 
-The `system-permissions` Rust crate has no OS side effects. The Windows crate
-provides native Windows operations. The [Rust FFI](crates/ffi/src/lib.rs) defines
+The `system-permissions` Rust crate has no OS side effects. The macOS and Windows
+crates provide native operations for their platforms. The [Rust FFI](crates/ffi/src/lib.rs) defines
 the operation and memory contracts published in `system_permissions.h`.
 Results own their bytes; copy borrowed views before releasing the result. Store
 calls serialize state access and do not call host code while holding a lock.

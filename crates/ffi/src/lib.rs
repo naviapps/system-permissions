@@ -6,15 +6,15 @@ use serde::{Serialize, Serializer};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-mod windows;
+mod platform;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 6u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 7u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
         Ok(request) => request.write_reply(serializer),
-        Err(Error::InvalidJson) => decode::<windows::NativeCommand>(input)?.dispatch(serializer),
+        Err(Error::InvalidJson) => decode::<platform::NativeCommand>(input)?.dispatch(serializer),
         Err(error) => Err(error),
     }
 }
@@ -128,10 +128,12 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 /// - `validateSettingsResult {result}` checks a Settings result with a boolean supported value.
 /// - `storeBatchLimit` returns the advisory entry limit for track and apply arrays.
 ///
-/// Core operations have no OS effects or implicit prompting. Explicit Windows
+/// Core operations have no OS effects or implicit prompting. Explicit native
 /// operations run on the calling thread outside any store lock and are unavailable
 /// on other platforms. The operations are listed below.
 ///
+/// - `macosAccess {permission,options,request}` returns the macOS status.
+///   Use `request: false` for passive checks. The caller schedules explicit prompts.
 /// - `windowsStatus {permission,options}` returns a status result.
 /// - `windowsRequest {permission,options}` returns `{result:status result}`.
 ///   Desktop Windows reports direct requests as unsupported without calling the OS.

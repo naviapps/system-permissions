@@ -1,0 +1,106 @@
+//! Synchronous system permission calls. The host controls scheduling and prompts.
+#![cfg(target_os = "macos")]
+
+use objc2_application_services::{
+    AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
+};
+use objc2_core_foundation::{CFBoolean, CFDictionary};
+use objc2_core_graphics::{
+    CGPreflightListenEventAccess, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess,
+    CGRequestListenEventAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
+};
+use objc2_core_services::{
+    AEDeterminePermissionToAutomateTarget, errAEEventNotPermitted as EVENT_NOT_PERMITTED,
+    errAEEventWouldRequireUserConsent as EVENT_NEEDS_CONSENT, typeWildCard,
+};
+use objc2_foundation::{NSAppleEventDescriptor, NSString};
+use permissions_core::{
+    AccessAdmission, Descriptor, Error, OperationError, Options, PermissionResult, Platform,
+    Status, admit_access,
+};
+
+const API_UNAVAILABLE: PermissionResult = PermissionResult::Failed {
+    error: OperationError::ApiUnavailable,
+};
+const PROCESS_NOT_FOUND: i32 = -600; // procNotFound in MacErrors.h.
+
+/// Observe or explicitly request Accessibility, Automation, Input Monitoring,
+/// event posting or Screen Recording on the calling thread. Other permissions
+/// use their framework-specific adapters. Keep Automation off the main thread.
+/// Before requesting event posting, the host checks whether a grant exists and
+/// whether the request is still wanted.
+pub fn access(
+    permission: &Descriptor,
+    options: &Options,
+    request: bool,
+) -> Result<PermissionResult, Error> {
+    if let AccessAdmission::Complete { result } =
+        admit_access(permission, Platform::Macos, request, Some(options))?
+    {
+        return Ok(result);
+    }
+    let granted = match (permission.id.as_str(), request) {
+        ("accessibility", false) => {
+            // SAFETY: This query takes no arguments and has no thread affinity.
+            unsafe { AXIsProcessTrusted() }
+        }
+        ("accessibility", true) => request_accessibility(),
+        ("input_monitoring", false) => CGPreflightListenEventAccess(),
+        ("input_monitoring", true) => CGRequestListenEventAccess(),
+        ("event_posting", false) => CGPreflightPostEventAccess(),
+        ("event_posting", true) => CGRequestPostEventAccess(),
+        ("screen_recording", false) => CGPreflightScreenCaptureAccess(),
+        ("screen_recording", true) => CGRequestScreenCaptureAccess(),
+        ("automation", prompt) => {
+            let target = permission
+                .target_application
+                .as_deref()
+                .ok_or(Error::InvalidTargetApplication)?;
+            return Ok(automation_access(target, prompt));
+        }
+        _ => return Ok(API_UNAVAILABLE),
+    };
+    Ok(PermissionResult::Supported {
+        value: if granted {
+            Status::Granted
+        } else {
+            Status::Denied
+        },
+    })
+}
+
+fn request_accessibility() -> bool {
+    // SAFETY: This is the system-provided CFString used as the prompt option key.
+    let key = unsafe { kAXTrustedCheckOptionPrompt };
+    let options = CFDictionary::from_slices(&[key], &[CFBoolean::new(true)]);
+    // SAFETY: Application Services expects a CFString key and a CFBoolean value.
+    unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
+}
+
+fn automation_access(target: &str, prompt: bool) -> PermissionResult {
+    let target =
+        NSAppleEventDescriptor::descriptorWithBundleIdentifier(&NSString::from_str(target));
+    let address = target.aeDesc();
+    if address.is_null() {
+        return API_UNAVAILABLE;
+    }
+    // SAFETY: The live descriptor owns the non-null address for this call.
+    let status = unsafe {
+        AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, prompt)
+    };
+    automation_result(status, prompt)
+}
+
+fn automation_result(status: i32, prompt: bool) -> PermissionResult {
+    let value = match status {
+        0 => Status::Granted,
+        EVENT_NOT_PERMITTED => Status::Denied,
+        EVENT_NEEDS_CONSENT => Status::NotDetermined,
+        PROCESS_NOT_FOUND if !prompt => Status::Unknown,
+        _ => return API_UNAVAILABLE,
+    };
+    PermissionResult::Supported { value }
+}
+
+#[cfg(test)]
+mod tests;

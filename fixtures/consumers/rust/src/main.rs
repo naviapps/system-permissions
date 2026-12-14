@@ -46,6 +46,17 @@ fn main() {
     assert_eq!(store.finish(token), Ok(true));
     assert_eq!(store.apply(&[grant], false).unwrap().accepted, 0);
     assert!(store.admit(&camera, WorkKind::Refresh).unwrap().unwrap() > token);
+    #[cfg(target_os = "macos")]
+    {
+        let permission = Descriptor::built_in("input_monitoring").unwrap();
+        let status = system_permissions_macos::access(&permission, &Options::None, false).unwrap();
+        assert!(matches!(
+            status,
+            PermissionResult::Supported {
+                value: Status::Granted | Status::Denied
+            }
+        ));
+    }
     println!(
         "Standalone Rust Git SystemPermissions consumer passed notification options, validation and work admission."
     );

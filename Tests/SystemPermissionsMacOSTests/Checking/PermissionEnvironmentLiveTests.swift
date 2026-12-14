@@ -6,15 +6,22 @@ import XCTest
 
 final class PermissionEnvironmentLiveTests: XCTestCase {
   func testEventPostingObservesAndRequestsItsOwnGrant() {
-    XCTAssertEqual(eventPostingAccess(preflight: { false }), .supported(.denied))
+    XCTAssertEqual(eventPostingAccess(preflight: { .supported(.denied) }), .supported(.denied))
     var requests = 0
-    func request() -> Bool {
+    func request() -> PermissionOperationResult<PermissionStatus> {
       requests += 1
-      return true
+      return .supported(.granted)
     }
-    XCTAssertEqual(eventPostingAccess(preflight: { true }, request: request), .supported(.granted))
+    XCTAssertEqual(
+      eventPostingAccess(preflight: { .supported(.granted) }, request: request),
+      .supported(.granted))
+    XCTAssertEqual(
+      eventPostingAccess(preflight: { .failed(.apiUnavailable) }, request: request),
+      .failed(.apiUnavailable))
     XCTAssertEqual(requests, 0)
-    XCTAssertEqual(eventPostingAccess(preflight: { false }, request: request), .supported(.granted))
+    XCTAssertEqual(
+      eventPostingAccess(preflight: { .supported(.denied) }, request: request), .supported(.granted)
+    )
     XCTAssertEqual(requests, 1)
   }
 
@@ -23,11 +30,11 @@ final class PermissionEnvironmentLiveTests: XCTestCase {
       eventPostingAccess(
         preflight: {
           withUnsafeCurrentTask { $0?.cancel() }
-          return false
+          return .supported(.denied)
         },
         request: {
           XCTFail("Cancellation before the request must skip the prompt")
-          return true
+          return .supported(.granted)
         })
     }
     let result = await task.value

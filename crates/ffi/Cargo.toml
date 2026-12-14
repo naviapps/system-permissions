@@ -23,5 +23,8 @@ permissions-core = { package = "system-permissions", path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+system-permissions-macos = { path = "../macos" }
+
 [target.'cfg(windows)'.dependencies]
 system-permissions-windows = { path = "../windows" }

@@ -1,9 +1,6 @@
 import AVFoundation
 import AppKit
-import ApplicationServices
 import Contacts
-import CoreGraphics
-import CoreServices
 import EventKit
 import Foundation
 import Photos
@@ -17,16 +14,11 @@ extension PermissionEnvironment {
   static let live = PermissionEnvironment(
     status: { type, options in
       switch type {
-      case .accessibility:
-        return .supported(AXIsProcessTrusted() ? .granted : .denied)
-      case .automation(let target):
-        return automationStatus(targetApplication: target, prompt: false)
-      case .inputMonitoring:
-        return .supported(CGPreflightListenEventAccess() ? .granted : .denied)
+      case .accessibility, .automation, .inputMonitoring, .screenRecording:
+        return macosAccess(type, options: options, request: false)
       case .eventPosting:
-        return eventPostingAccess(preflight: CGPreflightPostEventAccess)
-      case .screenRecording:
-        return .supported(CGPreflightScreenCaptureAccess() ? .granted : .denied)
+        return eventPostingAccess(preflight: { macosAccess(type, options: options, request: false) }
+        )
       case .camera:
         return .supported(mapAVStatus(AVCaptureDevice.authorizationStatus(for: .video)))
       case .microphone:
@@ -53,23 +45,14 @@ extension PermissionEnvironment {
     },
     requestAccess: { type, options in
       switch type {
-      case .accessibility:
-        let promptOptions =
-          [accessibilityTrustedCheckPromptOptionKey: true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(promptOptions)
-        return .supported(trusted ? .granted : .denied)
-      case .automation(let target):
-        return automationStatus(targetApplication: target, prompt: true)
-      case .inputMonitoring:
-        return .supported(CGRequestListenEventAccess() ? .granted : .denied)
+      case .accessibility, .automation, .inputMonitoring, .screenRecording:
+        return macosAccess(type, options: options, request: true)
       case .eventPosting:
         return await MainActor.run {
           eventPostingAccess(
-            preflight: CGPreflightPostEventAccess, request: CGRequestPostEventAccess)
+            preflight: { macosAccess(type, options: options, request: false) },
+            request: { macosAccess(type, options: options, request: true) })
         }
-      case .screenRecording:
-        let granted = CGRequestScreenCaptureAccess()
-        return .supported(granted ? .granted : .denied)
       case .camera:
         let granted = await AVCaptureDevice.requestAccess(for: .video)
         return .supported(granted ? .granted : .denied)
@@ -118,18 +101,26 @@ extension PermissionEnvironment {
   )
 }
 
-func eventPostingAccess(preflight: () -> Bool, request: (() -> Bool)? = nil)
-  -> PermissionOperationResult<PermissionStatus>
-{
+func eventPostingAccess(
+  preflight: () -> PermissionOperationResult<PermissionStatus>,
+  request: (() -> PermissionOperationResult<PermissionStatus>)? = nil
+) -> PermissionOperationResult<PermissionStatus> {
   guard !Task.isCancelled else { return .supported(.unknown) }
-  let preflightGranted = preflight()
+  let observation = preflight()
   guard !Task.isCancelled else { return .supported(.unknown) }
-  let granted = preflightGranted || request?() == true
+  guard observation == .supported(.denied), let request else { return observation }
+  let result = request()
   guard !Task.isCancelled else { return .supported(.unknown) }
-  return .supported(granted ? .granted : .denied)
+  return result
 }
 
-private let accessibilityTrustedCheckPromptOptionKey = "AXTrustedCheckOptionPrompt"
+private func macosAccess(_ type: PermissionType, options: PermissionOptions, request: Bool)
+  -> PermissionOperationResult<PermissionStatus>
+{
+  (try? NativePermissions.call([
+    "op": "macosAccess", "permission": type.descriptor, "options": options, "request": request,
+  ])) ?? .failed(.apiUnavailable)
+}
 
 private func requestAccess(_ request: () async throws -> Bool)
   async -> PermissionOperationResult<PermissionStatus>
@@ -294,27 +285,5 @@ extension NotificationRequestOptions {
       options.insert(.providesAppNotificationSettings)
     }
     return options
-  }
-}
-
-/// Apple Events consent is scoped to the receiving application. Querying never prompts.
-private func automationStatus(targetApplication: String, prompt: Bool) -> PermissionOperationResult<
-  PermissionStatus
-> {
-  let target = NSAppleEventDescriptor(bundleIdentifier: targetApplication)
-  let status = AEDeterminePermissionToAutomateTarget(
-    target.aeDesc, typeWildCard, typeWildCard, prompt)
-  return automationPermissionResult(for: status, prompt: prompt)
-}
-
-func automationPermissionResult(for status: OSStatus, prompt: Bool)
-  -> PermissionOperationResult<PermissionStatus>
-{
-  switch status {
-  case noErr: return .supported(.granted)
-  case OSStatus(errAEEventNotPermitted): return .supported(.denied)
-  case OSStatus(errAEEventWouldRequireUserConsent): return .supported(.notDetermined)
-  case OSStatus(procNotFound) where !prompt: return .supported(.unknown)
-  default: return .failed(.apiUnavailable)
   }
 }
