@@ -35,8 +35,57 @@ static char *copy_result(SystemPermissionsResult *result, uint32_t status) {
     return copy;
 }
 
+struct AsyncObservation {
+    bool cancelled;
+    unsigned cancellation_checks;
+    SystemPermissionsResult *result;
+};
+
+static bool async_cancelled(void *context) {
+    struct AsyncObservation *observation = context;
+    ++observation->cancellation_checks;
+    return observation->cancelled;
+}
+
+static void async_complete(void *context, SystemPermissionsResult *result) {
+    struct AsyncObservation *observation = context;
+    assert(observation->result == NULL && result != NULL);
+    observation->result = result;
+}
+
+static void test_async_macos_access(void) {
+    static const uint8_t malformed[] = "{}";
+    struct AsyncObservation invalid = {0};
+    assert(!system_permissions_macos_access_async(
+        malformed, sizeof malformed - 1, &invalid, NULL, async_complete));
+    assert(!system_permissions_macos_access_async(
+        malformed, sizeof malformed - 1, &invalid, async_cancelled, NULL));
+    assert(invalid.result == NULL && invalid.cancellation_checks == 0);
+    assert(system_permissions_macos_access_async(
+        malformed, sizeof malformed - 1, &invalid, async_cancelled, async_complete));
+    expect(invalid.result, 1, "{\"error\":\"invalidJson\"}");
+
+    static const uint8_t request[] = "{\"permission\":{\"id\":\"notifications\"},\"request\":true}";
+    struct AsyncObservation cancelled = {.cancelled = true};
+    assert(system_permissions_macos_access_async(
+        request, sizeof request - 1, &cancelled, async_cancelled, async_complete));
+    assert(cancelled.cancellation_checks > 0);
+    expect(cancelled.result, 0, "{\"kind\":\"supported\",\"value\":\"unknown\"}");
+
+#ifdef __APPLE__
+    static const uint8_t wrong_options[] =
+        "{\"permission\":{\"id\":\"notifications\"},\"request\":true,"
+        "\"options\":{\"kind\":\"photos\",\"photoAccessLevel\":\"addOnly\"}}";
+    struct AsyncObservation mismatch = {0};
+    assert(system_permissions_macos_access_async(
+        wrong_options, sizeof wrong_options - 1, &mismatch, async_cancelled, async_complete));
+    expect(mismatch.result, 0, "{\"kind\":\"failed\",\"error\":\"invalidOptions\"}");
+#endif
+}
+
 static void test_contract(void) {
     assert(system_permissions_abi_version() == SYSTEM_PERMISSIONS_ABI_VERSION);
+    test_async_macos_access();
     SystemPermissionsResultView absent = system_permissions_result_view(NULL);
     assert(absent.status == 1 && absent.data == NULL && absent.length == 0);
     system_permissions_result_free(NULL);

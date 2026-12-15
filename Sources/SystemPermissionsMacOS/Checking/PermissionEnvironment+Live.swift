@@ -1,12 +1,6 @@
-import AVFoundation
 import AppKit
-import Contacts
-import EventKit
 import Foundation
-import Photos
-import Speech
 import SystemPermissions
-import UserNotifications
 
 extension PermissionEnvironment {
   /// Live implementation backed by system frameworks.
@@ -18,7 +12,12 @@ extension PermissionEnvironment {
       case .accessibility, .automation, .inputMonitoring, .screenRecording:
         return macosAccess(type, options: options, request: request)
       case .camera, .microphone, .contacts, .calendars, .reminders, .photos, .speechRecognition:
-        return request ? nil : macosAccess(type, options: options, request: false)
+        if request {
+          return await NativePermissions.macosAccessAsync(type, options: options, request: true)
+        }
+        return macosAccess(type, options: options, request: false)
+      case .notifications:
+        return await NativePermissions.macosAccessAsync(type, options: options, request: request)
       case .eventPosting:
         if request {
           return await MainActor.run {
@@ -32,51 +31,8 @@ extension PermissionEnvironment {
         return nil
       }
     },
-    status: { type, _ in
-      guard type == .notifications else { return .unsupported(type.capability) }
-      guard canUseUserNotificationCenter() else { return .failed(.apiUnavailable) }
-      let settings = await UNUserNotificationCenter.current().notificationSettings()
-      return callbackStatus(.notifications, settings.authorizationStatus.rawValue)
-    },
-    requestAccess: { type, options in
-      switch type {
-      case .camera:
-        let granted = await AVCaptureDevice.requestAccess(for: .video)
-        return .supported(granted ? .granted : .denied)
-      case .microphone:
-        let granted = await AVCaptureDevice.requestAccess(for: .audio)
-        return .supported(granted ? .granted : .denied)
-      case .contacts:
-        return await requestAccess { try await CNContactStore().requestAccess(for: .contacts) }
-      case .calendars:
-        return await requestAccess { try await EKEventStore().requestFullAccessToEvents() }
-      case .reminders:
-        return await requestAccess { try await EKEventStore().requestFullAccessToReminders() }
-      case .photos:
-        let accessLevel = resolvedPhotoAccessLevel(options)
-        let status = await PHPhotoLibrary.requestAuthorization(for: accessLevel.systemValue)
-        return callbackStatus(.photos, status.rawValue)
-      case .speechRecognition:
-        let status = await withCheckedContinuation { continuation in
-          SFSpeechRecognizer.requestAuthorization { status in
-            continuation.resume(returning: status)
-          }
-        }
-        return callbackStatus(.speechRecognition, status.rawValue)
-      case .notifications:
-        guard canUseUserNotificationCenter() else { return .failed(.apiUnavailable) }
-        return await requestNotificationAccess(
-          options: resolvedNotificationOptions(options),
-          status: {
-            await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-          },
-          request: {
-            try await UNUserNotificationCenter.current().requestAuthorization(options: $0)
-          })
-      default:
-        return .unsupported(type.capability)
-      }
-    },
+    status: { type, _ in .unsupported(type.capability) },
+    requestAccess: { type, _ in .unsupported(type.capability) },
     openURL: { url in
       if url.absoluteString
         == "x-apple.systempreferences:\(PermissionChecker.systemSettingsAppIdentifier)"
@@ -117,89 +73,5 @@ private func macosAccess(_ type: PermissionType, options: PermissionOptions?, re
     return .failed(.invalidOptions)
   } catch {
     return .failed(.apiUnavailable)
-  }
-}
-
-private func requestAccess(_ request: () async throws -> Bool)
-  async -> PermissionOperationResult<PermissionStatus>
-{
-  do {
-    let granted = try await request()
-    return .supported(granted ? .granted : .denied)
-  } catch {
-    return .failed(.apiUnavailable)
-  }
-}
-
-private func callbackStatus(_ type: PermissionType, _ status: Int)
-  -> PermissionOperationResult<PermissionStatus>
-{
-  (try? NativePermissions.call([
-    "op": "macosCallbackStatus", "permission": type.id, "status": status,
-  ])) ?? .failed(.apiUnavailable)
-}
-
-func requestNotificationAccess(
-  options: NotificationRequestOptions,
-  status: @Sendable () async -> UNAuthorizationStatus,
-  request: @Sendable (UNAuthorizationOptions) async throws -> Bool
-) async -> PermissionOperationResult<PermissionStatus> {
-  let current = callbackStatus(.notifications, await status().rawValue)
-  guard current != .supported(.unknown) else { return .failed(.apiUnavailable) }
-  guard current == .supported(.notDetermined) else { return current }
-  do {
-    _ = try await request(options.systemValue)
-    return callbackStatus(.notifications, await status().rawValue)
-  } catch {
-    return .failed(.apiUnavailable)
-  }
-}
-
-private func resolvedPhotoAccessLevel(_ options: PermissionOptions) -> PhotoAccessLevel {
-  if case .photos(let level) = options {
-    return level
-  }
-  return .default
-}
-
-private func resolvedNotificationOptions(_ options: PermissionOptions) -> NotificationRequestOptions
-{
-  if case .notifications(let value) = options {
-    return value
-  }
-  return .default
-}
-
-private func canUseUserNotificationCenter(
-  bundle: Bundle = .main
-) -> Bool {
-  guard let bundleIdentifier = bundle.bundleIdentifier else { return false }
-  return !bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    && bundle.bundleURL.pathExtension == "app"
-}
-
-extension PhotoAccessLevel {
-  fileprivate var systemValue: PHAccessLevel {
-    switch self {
-    case .readWrite:
-      .readWrite
-    case .addOnly:
-      .addOnly
-    }
-  }
-}
-
-extension NotificationRequestOptions {
-  fileprivate var systemValue: UNAuthorizationOptions {
-    var options: UNAuthorizationOptions = []
-    if contains(.alert) { options.insert(.alert) }
-    if contains(.badge) { options.insert(.badge) }
-    if contains(.sound) { options.insert(.sound) }
-    if contains(.criticalAlert) { options.insert(.criticalAlert) }
-    if contains(.provisional) { options.insert(.provisional) }
-    if contains(.providesAppNotificationSettings) {
-      options.insert(.providesAppNotificationSettings)
-    }
-    return options
   }
 }

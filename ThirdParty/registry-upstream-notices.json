@@ -1,4 +1,12 @@
 {
+  "block2-0.6.2": {
+    "checksum": "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5",
+    "files": {
+      "objc2-upstream/LICENSE.md": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    "gitSha": "b4167b582b2f75f9a1be75495c41b765344fd03c",
+    "source": "registry+https://github.com/rust-lang/crates.io-index"
+  },
   "dispatch2-0.3.1": {
     "checksum": "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38",
     "files": {

@@ -11,10 +11,6 @@ pub(super) enum NativeCommand {
         options: Option<Options>,
         request: bool,
     },
-    MacosCallbackStatus {
-        permission: String,
-        status: isize,
-    },
     WindowsStatus(Arguments),
     WindowsRequest(Arguments),
     WindowsOpenSettings(Arguments),
@@ -42,11 +38,6 @@ impl NativeCommand {
             } => macos_access(&permission, options.as_ref(), request)?
                 .serialize(serializer)
                 .map_err(|_| Error::Panic),
-            Self::MacosCallbackStatus { permission, status } => {
-                macos_callback_status(&permission, status)?
-                    .serialize(serializer)
-                    .map_err(|_| Error::Panic)
-            }
             Self::WindowsStatus(arguments) => {
                 WindowsOperation::Status.invoke(arguments, serializer)
             }
@@ -61,7 +52,7 @@ impl NativeCommand {
 }
 
 #[cfg(target_os = "macos")]
-use system_permissions_macos::{access as macos_access, callback_status as macos_callback_status};
+use system_permissions_macos::access as macos_access;
 
 #[cfg(not(target_os = "macos"))]
 fn macos_access(
@@ -70,13 +61,6 @@ fn macos_access(
     _request: bool,
 ) -> Result<PermissionResult, Error> {
     options.unwrap_or(&Options::None).validate_for(permission)?;
-    Ok(PermissionResult::Failed {
-        error: permissions_core::OperationError::ApiUnavailable,
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn macos_callback_status(_permission: &str, _status: isize) -> Result<PermissionResult, Error> {
     Ok(PermissionResult::Failed {
         error: permissions_core::OperationError::ApiUnavailable,
     })

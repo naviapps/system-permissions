@@ -56,8 +56,11 @@ It also handles explicit requests for Accessibility, Automation, Input Monitorin
 event posting and Screen Recording. C hosts call
 `macosAccess` with `permission` and an explicit `request` flag. The same call
 admits the operation and selects defaults when `options` is omitted.
-The Swift adapter awaits asynchronous Apple frameworks and delegates status
-interpretation for Photos, Speech and User Notifications to Rust.
+Rust also dispatches the asynchronous authorization requests for camera, microphone,
+contacts, calendars, reminders, Photos, Speech and User Notifications. It reads
+notification authorization before an explicit request and reads it again after
+successful request completion. The Swift adapter awaits the completion and passes
+task cancellation through to Rust.
 An observation uses `request: false`. Schedule Automation calls off the main
 thread. The Swift adapter schedules event-posting requests on the main actor
 after checking for an existing grant and cancellation. Its Settings action opens
@@ -283,7 +286,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 11. Ship the bindings, native library and C header
+The native contract uses ABI 12. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -296,6 +299,16 @@ Results own their bytes; copy borrowed views before releasing the result. Store
 calls serialize state access and do not call host code while holding a lock.
 Read JSON object members by name. Freeing a store requires exclusive ownership
 and no concurrent callers.
+
+Call `system_permissions_macos_access_async` with a JSON object containing
+`permission`, optional `options` and a boolean `request`. Pass `request: false`
+to observe notification status. Both cancellation and completion callbacks are
+required. A missing callback returns `false` without starting the operation.
+A return value of `true` means the library invokes completion exactly once.
+Callbacks can run before the call returns or later on a framework thread. Keep
+the callback context live until completion and free the owned result passed to
+that callback. The library checks cancellation before starting work and before
+advancing a notification request to the authorization prompt.
 
 For a fixed tracking order, send `applyChanges` to `system_permissions_store_call`
 to apply a batch and receive only the positions and results that changed in the

@@ -1,4 +1,4 @@
-//! Synchronous system permission calls. The host controls scheduling and prompts.
+//! macOS permission calls. The host controls scheduling and prompts.
 #![cfg(target_os = "macos")]
 
 use objc2_application_services::{
@@ -19,8 +19,9 @@ use permissions_core::{
     Status, admit_access,
 };
 
+mod asynchronous;
 mod authorization;
-pub use authorization::callback_status;
+pub use asynchronous::access_async;
 
 const API_UNAVAILABLE: PermissionResult = PermissionResult::Failed {
     error: OperationError::ApiUnavailable,
