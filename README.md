@@ -374,8 +374,9 @@ XCFramework bundles the generated header from `crates/ffi/include/`, the module
 map from `crates/ffi/` and original notices in `Resources/ThirdPartyNotices.txt`.
 SDK Tooling extracts registry dependency notices from verified Cargo archives
 and reads the standard library copyright HTML from the pinned compiler.
-The remaining Rust notices, their provenance and the original PermissionsKit
-notice stay in the source `ThirdParty/` directory.
+The pinned SDK Tooling package supplies the remaining Rust notices and their
+provenance. The original PermissionsKit notice and registry overrides stay in
+the source `ThirdParty/` directory.
 Use `mise run sdk-tooling -- c-headers generate` to prepare local declarations,
 `mise run sdk-tooling -- c-headers check` to compare them with the bundle or
 `mise run sdk-tooling -- xcframework --verify` to verify the framework and receipt.
