@@ -8,7 +8,4 @@
 /crates/ffi/include/system_permissions.h
 /crates/ffi/module.modulemap
 .DS_Store
-/bindings/dotnet/**/bin/
-/bindings/dotnet/**/obj/
 **/__pycache__/
-/bindings/dotnet/runtimes/
