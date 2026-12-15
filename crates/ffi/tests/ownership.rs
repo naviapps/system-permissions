@@ -569,6 +569,11 @@ fn macos_settings_rejects_unadmitted_operations_without_opening_anything() {
         r#"{"error":"invalidTargetApplication"}"#,
     );
     expect_wire(
+        r#"{"op":"macosOpenSettings","permission":{"id":"camera"},"options":null}"#,
+        1,
+        r#"{"error":"invalidJson"}"#,
+    );
+    expect_wire(
         r#"{"op":"macosOpenSettingsApp","destination":"https://example.com"}"#,
         1,
         r#"{"error":"invalidJson"}"#,

@@ -3,7 +3,7 @@ use permissions_core::PermissionResult;
 #[cfg(not(target_os = "macos"))]
 use permissions_core::SettingsResult;
 use permissions_core::{Descriptor, Error, Options};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
@@ -15,12 +15,17 @@ pub(super) enum NativeCommand {
     },
     MacosOpenSettings {
         permission: Descriptor,
+        #[serde(default, deserialize_with = "settings_options")]
         options: Option<Options>,
     },
     MacosOpenSettingsApp {},
     WindowsStatus(Arguments),
     WindowsRequest(Arguments),
     WindowsOpenSettings(Arguments),
+}
+
+fn settings_options<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Options>, D::Error> {
+    Options::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]
