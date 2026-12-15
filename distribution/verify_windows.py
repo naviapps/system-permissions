@@ -3,6 +3,8 @@
 
 import argparse
 import os
+import struct
+import zlib
 from functools import partial
 from pathlib import Path
 
@@ -12,6 +14,22 @@ from sdk_tooling.windows_delivery import accept_x64
 PACKAGED_FIXTURE = "fixtures/acceptance/windows/verify-package.ps1"
 
 
+def transparent_png(size):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    # Each scanline starts with filter 0, followed by transparent RGBA pixels.
+    pixels = bytes((1 + 4 * size) * size)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(pixels))
+        + chunk(b"IEND", b"")
+    )
+
+
 def check_packaged_desktop(root, candidate, run):
     env = os.environ
     if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -19,6 +37,10 @@ def check_packaged_desktop(root, candidate, run):
     powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     work = candidate / "msix"
     work.mkdir()
+    layout = work / "layout"
+    layout.mkdir()
+    for size in (44, 50, 150):
+        (layout / f"Logo{size}.png").write_bytes(transparent_png(size))
     run(
         powershell,
         "-NoProfile",

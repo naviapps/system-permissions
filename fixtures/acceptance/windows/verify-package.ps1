@@ -22,15 +22,8 @@ $sdkBin = Join-Path $env:WINDOWSSDKDIR "bin\$sdkVersion\$env:VSCMD_ARG_HOST_ARCH
 $makeAppx = Join-Path $sdkBin 'makeappx.exe'
 $signTool = Join-Path $sdkBin 'signtool.exe'
 
-New-Item -ItemType Directory -Path $layout | Out-Null
 Copy-Item -LiteralPath $Fixture -Destination (Join-Path $layout 'abi.exe')
 Copy-Item -LiteralPath $Library -Destination (Join-Path $layout 'system_permissions.dll')
-Add-Type -AssemblyName System.Drawing
-foreach ($size in 44, 50, 150) {
-    $bitmap = New-Object System.Drawing.Bitmap -ArgumentList $size, $size
-    try { $bitmap.Save((Join-Path $layout "Logo$size.png"), [Drawing.Imaging.ImageFormat]::Png) }
-    finally { $bitmap.Dispose() }
-}
 
 @"
 <?xml version="1.0" encoding="utf-8"?>

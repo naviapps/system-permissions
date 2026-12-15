@@ -65,7 +65,10 @@ class WindowsAcceptanceTests(unittest.TestCase):
             result = driver.check_packaged_desktop(self.root, self.candidate, run)
         work = self.candidate / "msix"
         self.assertEqual(result, {})
-        self.assertTrue(work.is_dir())
+        self.assertCountEqual(
+            [file.name for file in (work / "layout").iterdir()],
+            ["Logo44.png", "Logo50.png", "Logo150.png"],
+        )
         run.assert_called_once_with(
             windows / "System32/WindowsPowerShell/v1.0/powershell.exe",
             "-NoProfile",
