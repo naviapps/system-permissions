@@ -1,6 +1,7 @@
 use crate::{
     Descriptor, Error, MAX_PERMISSIONS, OperationError, Options, PermissionResult,
-    PhotoAccessLevel, StoreRequest, model::unique_usage_keys, wire::write_response,
+    PhotoAccessLevel, Platform, StoreRequest, metadata::default_options_for,
+    model::unique_usage_keys, wire::write_response,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -112,6 +113,12 @@ pub enum ScopedAdmission {
     Isolated,
     Suppressed,
     Stored { token: u64 },
+}
+
+impl ScopedAdmission {
+    fn runs_provider(self) -> bool {
+        matches!(self, Self::Isolated | Self::Stored { .. })
+    }
 }
 
 impl<'de> Deserialize<'de> for WorkKind {
@@ -342,8 +349,38 @@ impl Store {
         let Some(index) = self.index(permission)? else {
             return Ok((ScopedAdmission::Untracked, None));
         };
+        let admission = self.admit_tracked_scope(index, options, kind, cancelled)?;
+        let permission = admission
+            .runs_provider()
+            .then_some(&self.entries[index].value.permission);
+        Ok((admission, permission))
+    }
+
+    fn admit_scoped_default(
+        &mut self,
+        permission: &Descriptor,
+        platform: Platform,
+        kind: WorkKind,
+        cancelled: bool,
+    ) -> Result<(ScopedAdmission, Option<Options>), Error> {
+        let descriptor = permission.validate()?;
+        let Some(index) = self.validated_index(permission)? else {
+            return Ok((ScopedAdmission::Untracked, None));
+        };
+        let options = default_options_for(&descriptor, platform);
+        let admission = self.admit_tracked_scope(index, &options, kind, cancelled)?;
+        Ok((admission, admission.runs_provider().then_some(options)))
+    }
+
+    fn admit_tracked_scope(
+        &mut self,
+        index: usize,
+        options: &Options,
+        kind: WorkKind,
+        cancelled: bool,
+    ) -> Result<ScopedAdmission, Error> {
         match options.validate_for_validated(&self.entries[index].value.permission) {
-            Err(Error::InvalidOptions) => return Ok((ScopedAdmission::InvalidOptions, None)),
+            Err(Error::InvalidOptions) => return Ok(ScopedAdmission::InvalidOptions),
             result => result?,
         }
         if matches!(
@@ -352,20 +389,14 @@ impl Store {
                 photo_access_level: PhotoAccessLevel::AddOnly
             }
         ) {
-            return Ok((
-                ScopedAdmission::Isolated,
-                Some(&self.entries[index].value.permission),
-            ));
+            return Ok(ScopedAdmission::Isolated);
         }
         if cancelled {
-            return Ok((ScopedAdmission::Suppressed, None));
+            return Ok(ScopedAdmission::Suppressed);
         }
         Ok(match self.admit_tracked(index, kind)? {
-            Some(token) => (
-                ScopedAdmission::Stored { token },
-                Some(&self.entries[index].value.permission),
-            ),
-            None => (ScopedAdmission::Suppressed, None),
+            Some(token) => ScopedAdmission::Stored { token },
+            None => ScopedAdmission::Suppressed,
         })
     }
 
@@ -633,6 +664,24 @@ impl Store {
                 serializer,
                 self.admit_scoped(&permission, &options, kind, cancelled)?,
             ),
+            StoreRequest::AdmitScopedDefault {
+                permission,
+                platform,
+                kind,
+                cancelled,
+            } => {
+                #[derive(Serialize)]
+                struct DefaultAdmission {
+                    #[serde(flatten)]
+                    admission: ScopedAdmission,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    options: Option<Options>,
+                }
+
+                let (admission, options) =
+                    self.admit_scoped_default(&permission, platform, kind, cancelled)?;
+                write_response(serializer, DefaultAdmission { admission, options })
+            }
             StoreRequest::AdmitScopedPermission {
                 permission,
                 options,

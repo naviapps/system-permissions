@@ -28,14 +28,17 @@ final class PermissionStateAdmissionTests: XCTestCase {
   func testScopedAdmissionReturnsOnlyChangedTrackingPositions() throws {
     let (state, initial) = try PermissionState.tracking([.microphone, .camera])
     XCTAssertEqual(initial.values.map(\.result), [.supported(.unknown), .supported(.unknown)])
-    let admission = try state.admitScoped(.camera, options: .none, kind: .refresh, cancelled: false)
+    let admission = try state.admitScoped(
+      .camera, options: PermissionOptions.none, platform: .macOS, kind: .refresh, cancelled: false)
     XCTAssertEqual(admission.kind, .stored)
     let token = try XCTUnwrap(admission.token)
     let changes = try state.complete([token], observations: [.supported(.limited)])
     XCTAssertEqual(changes.map(\.index), [1])
     XCTAssertEqual(changes.map(\.result), [.supported(.limited)])
     XCTAssertTrue(try state.complete([token], observations: [.supported(.denied)]).isEmpty)
-    let refresh = try state.admitScoped(.camera, options: .none, kind: .refresh, cancelled: false)
+    let refresh = try state.admitScoped(
+      .camera, options: nil, platform: .macOS, kind: .refresh, cancelled: false)
+    XCTAssertEqual(refresh.options, PermissionOptions.none)
     let nextToken = try XCTUnwrap(refresh.token)
     XCTAssertTrue(try state.complete([nextToken], observations: [.supported(.limited)]).isEmpty)
   }

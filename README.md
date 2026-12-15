@@ -24,8 +24,7 @@ guidance to suppress, and how to recover after denial or cancellation.
 Installing the SDK preserves existing preferences, Keychain contents and OS grants.
 
 Rust owns descriptors, platform metadata, identifier/options/result validation,
-access-state interpretation, direct status and request admission, stored work admission
-and state generations.
+access-state interpretation, direct and stored work admission, and state generations.
 Direct admission selects the operation capability and fills omitted options before any host
 provider runs. Explicit options retain their values. The same store rejects stale
 results in every binding. macOS and Windows adapters own their OS calls and native
@@ -284,7 +283,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 10. Ship the bindings, native library and C header
+The native contract uses ABI 11. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use

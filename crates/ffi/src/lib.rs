@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod platform;
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 10u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 11u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -251,6 +251,9 @@ pub unsafe extern "C" fn system_permissions_store_free(store: *mut SystemPermiss
 /// - `admitScoped {permission,options,kind:"refresh"|"request",cancelled:bool}`
 ///   returns `{kind:"untracked"|"invalidOptions"|"isolated"|"suppressed"}` or
 ///   `{kind:"stored",token:uint64}`.
+/// - `admitScopedDefault {permission,platform,kind,cancelled}` admits the same work
+///   using the platform's defaults and includes the resolved `options` when the
+///   provider may run.
 /// - `admitScopedPermission` takes the same inputs and adds the canonical tracked
 ///   `permission` for `isolated` and `stored` admissions.
 /// - `admitAllRefreshes` returns `[{index,token:uint64}]` in tracking order.

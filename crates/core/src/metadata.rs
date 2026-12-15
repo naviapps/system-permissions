@@ -330,7 +330,11 @@ pub(crate) fn default_options(
     permission: &Descriptor,
     platform: Platform,
 ) -> Result<Options, Error> {
-    Ok(project_metadata(permission, platform, &Options::None)?.default_options)
+    Ok(default_options_for(&permission.validate()?, platform))
+}
+
+pub(crate) fn default_options_for(kind: &DescriptorKind<'_>, platform: Platform) -> Options {
+    project_validated_metadata(kind, platform, &Options::None).default_options
 }
 
 enum UsageKeys<'a> {

@@ -73,7 +73,7 @@ public final class SystemPermissionsStore: ObservableObject {
   public func refresh(_ type: PermissionType) async throws -> PermissionOperationResult<
     PermissionStatus
   >? {
-    try await refresh(type, options: type.defaultOptions(on: permissionChecker.platform))
+    try await run(type, options: nil, kind: .refresh)
   }
 
   /// An add-only Photos check returns its own observation without updating read/write status.
@@ -81,9 +81,7 @@ public final class SystemPermissionsStore: ObservableObject {
   public func refresh(_ type: PermissionType, options: PermissionOptions) async throws
     -> PermissionOperationResult<PermissionStatus>?
   {
-    try await run(type, options: options, kind: .refresh) {
-      await permissionChecker.status(for: type, options: options)
-    }
+    try await run(type, options: options, kind: .refresh)
   }
 
   /// An add-only Photos request returns its own result without updating read/write status.
@@ -94,19 +92,18 @@ public final class SystemPermissionsStore: ObservableObject {
     async throws
     -> PermissionOperationResult<PermissionStatus>?
   {
-    let options = options ?? type.defaultOptions(on: permissionChecker.platform)
-    return try await run(type, options: options, kind: .request) {
-      await permissionChecker.requestAccess(for: type, options: options)
-    }
+    try await run(type, options: options, kind: .request)
   }
 
   private func run(
-    _ type: PermissionType, options: PermissionOptions, kind: PermissionState.OperationKind,
-    _ check: @MainActor () async -> PermissionOperationResult<PermissionStatus>
+    _ type: PermissionType, options: PermissionOptions?, kind: PermissionState.OperationKind
   ) async throws -> PermissionOperationResult<PermissionStatus>? {
     let cancelled = Task.isCancelled
     if cancelled, status(for: type) == nil { return nil }
-    let admission = try state.admitScoped(type, options: options, kind: kind, cancelled: cancelled)
+    let admission = try state.admitScoped(
+      type, options: options, platform: permissionChecker.platform, kind: kind, cancelled: cancelled
+    )
+    let token: UInt64?
     switch admission.kind {
     case .untracked:
       return nil
@@ -115,17 +112,34 @@ public final class SystemPermissionsStore: ObservableObject {
     case .suppressed:
       return status(for: type)
     case .isolated:
-      guard !Task.isCancelled else { return .supported(.unknown) }
-      let result = await check()
-      return Task.isCancelled ? .supported(.unknown) : result.validatedForState()
+      token = nil
     case .stored:
-      guard let token = admission.token else {
+      guard let storedToken = admission.token else {
         throw PermissionContractError(code: "invalidResult", message: "Missing admission token.")
       }
-      let result = Task.isCancelled ? nil : await check()
+      token = storedToken
+    }
+    guard let options = options ?? admission.options else {
+      if let token { _ = try state.complete([token], observations: nil) }
+      throw PermissionContractError(code: "invalidResult", message: "Missing admission options.")
+    }
+    let result: PermissionOperationResult<PermissionStatus>?
+    if Task.isCancelled {
+      result = nil
+    } else {
+      switch kind {
+      case .refresh:
+        result = await permissionChecker.status(for: type, options: options)
+      case .request:
+        result = await permissionChecker.requestAccess(for: type, options: options)
+      }
+    }
+    if let token {
       try complete([token], observations: [result])
       return status(for: type)
     }
+    guard !Task.isCancelled, let result else { return .supported(.unknown) }
+    return result.validatedForState()
   }
 
   private func complete(

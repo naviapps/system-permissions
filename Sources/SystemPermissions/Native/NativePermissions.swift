@@ -106,6 +106,7 @@ package final class PermissionState {
     }
     package let kind: Kind
     package let token: UInt64?
+    package let options: PermissionOptions?
   }
   package enum OperationKind: String {
     case refresh
@@ -123,12 +124,21 @@ package final class PermissionState {
   }
 
   package func admitScoped(
-    _ type: PermissionType, options: PermissionOptions, kind: OperationKind, cancelled: Bool
+    _ type: PermissionType, options: PermissionOptions?,
+    platform: @autoclosure () -> PermissionPlatform,
+    kind: OperationKind, cancelled: Bool
   ) throws -> ScopedAdmission {
-    try call([
-      "op": "admitScoped", "permission": type.descriptor,
-      "options": options, "kind": kind.rawValue, "cancelled": cancelled,
-    ])
+    var request: [String: any Encodable] = [
+      "permission": type.descriptor, "kind": kind.rawValue, "cancelled": cancelled,
+    ]
+    if let options {
+      request["op"] = "admitScoped"
+      request["options"] = options
+    } else {
+      request["op"] = "admitScopedDefault"
+      request["platform"] = platform().rawValue
+    }
+    return try call(request)
   }
 
   package func admitAllRefreshes() throws -> [RefreshAdmission] {

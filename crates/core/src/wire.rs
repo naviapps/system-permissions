@@ -92,6 +92,12 @@ pub enum StoreRequest {
         kind: WorkKind,
         cancelled: bool,
     },
+    AdmitScopedDefault {
+        permission: Descriptor,
+        platform: Platform,
+        kind: WorkKind,
+        cancelled: bool,
+    },
     AdmitScopedPermission {
         permission: Descriptor,
         options: Options,

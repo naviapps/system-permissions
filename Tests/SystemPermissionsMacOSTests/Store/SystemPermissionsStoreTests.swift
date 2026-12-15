@@ -133,6 +133,19 @@ final class SystemPermissionsStoreTests: XCTestCase {
   }
 
   @MainActor
+  func testScopedRefreshDistinguishesOmittedAndExplicitOptions() async throws {
+    let permissions = RecordingPermissionChecker(statuses: [.notifications: .granted])
+    let store = try SystemPermissionsStore(
+      trackedTypes: [.notifications], permissionChecker: permissions)
+
+    try await store.refresh(.notifications)
+    XCTAssertEqual(permissions.statusOptions[.notifications], .notifications(.default))
+
+    try await store.refresh(.notifications, options: .none)
+    XCTAssertEqual(permissions.statusOptions[.notifications], PermissionOptions.none)
+  }
+
+  @MainActor
   func testAddOnlyPhotosRequestDoesNotPublishReadWriteAccess() async throws {
     let permissions = RecordingPermissionChecker(
       statuses: [.photos: .denied], requestResults: [.photos: .supported(.granted)])

@@ -525,6 +525,46 @@ fn scoped_permission_reuses_tracked_metadata_without_changing_legacy_admission()
     }
 }
 
+#[test]
+fn scoped_defaults_return_options_only_for_work_the_provider_may_run() {
+    let permission = json!({"id":"notifications"});
+    let admission = |kind, cancelled| {
+        json!({
+            "op":"admitScopedDefault","permission":permission,"platform":"macos",
+            "kind":kind,"cancelled":cancelled
+        })
+    };
+    unsafe {
+        let store = system_permissions_store_new();
+        assert_eq!(
+            store_query(store, admission("refresh", false)),
+            (0, json!({"kind":"untracked"}))
+        );
+        assert_eq!(
+            store_query(store, json!({"op":"track","permissions":[permission]})).0,
+            0
+        );
+        assert_eq!(
+            store_query(store, admission("request", true)),
+            (0, json!({"kind":"suppressed"}))
+        );
+        assert_eq!(
+            store_query(store, admission("request", false)),
+            (
+                0,
+                json!({
+                    "kind":"stored","token":1,"options":{"kind":"notifications","notificationOptions":7}
+                })
+            )
+        );
+        assert_eq!(
+            store_query(store, admission("refresh", false)),
+            (0, json!({"kind":"suppressed"}))
+        );
+        system_permissions_store_free(store);
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn explicit_windows_operations_never_infer_native_access_on_other_platforms() {
