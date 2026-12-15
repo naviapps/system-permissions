@@ -57,9 +57,10 @@ task cancellation. Rust admits operations and selects defaults. Notification
 requests read the existing authorization and reobserve after successful completion.
 Event posting requests check the existing grant and cancellation on the main
 queue before prompting. An observation uses `request: false`. Schedule
-Automation calls off the main thread. The Swift Settings action opens
-the System Settings app, and `PermissionChecker.openSystemSettingsApp()` offers that destination to
-hosts independently. Event-posting permission is unsupported on Windows.
+Automation calls off the main thread. The macOS Rust adapter opens Settings on
+the main thread. Event posting opens the app without selecting a pane, and
+`PermissionChecker.openSystemSettingsApp()` offers that destination to hosts
+independently. Event-posting permission is unsupported on Windows.
 Treat these statuses as process-wide observations and handle failures for each
 target operation.
 The macOS 27.3 beta can list app-control utilities under
@@ -280,7 +281,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 13. Ship the bindings, native library and C header
+The native contract uses ABI 14. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -305,6 +306,11 @@ Callbacks can run before the call returns or later on a framework thread. Keep
 the callback context live until completion and free the owned result passed to
 that callback. The library checks cancellation before starting work and before
 advancing an event posting or notification request to the authorization prompt.
+
+On macOS, send `macosOpenSettings` with `permission` and optional `options` to
+open the admitted destination, or send `macosOpenSettingsApp` directly. Call
+these explicit operations on the main thread. The boolean result reports
+whether opening succeeded.
 
 For a fixed tracking order, send `applyChanges` to `system_permissions_store_call`
 to apply a batch and receive only the positions and results that changed in the

@@ -11,6 +11,7 @@ permissions-core = { package = "system-permissions", path = "../core" }
 block2 = "=0.6.2"
 dispatch2 = { version = "=0.3.1", default-features = false, features = ["std", "objc2"] }
 objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
 objc2-application-services = { version = "=0.3.2", default-features = false, features = [
   "std",
   "HIServices",

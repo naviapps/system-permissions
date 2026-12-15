@@ -1,5 +1,7 @@
 //! Explicit OS calls execute on the calling thread, outside the Store mutex.
 use permissions_core::PermissionResult;
+#[cfg(not(target_os = "macos"))]
+use permissions_core::SettingsResult;
 use permissions_core::{Descriptor, Error, Options};
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -11,6 +13,11 @@ pub(super) enum NativeCommand {
         options: Option<Options>,
         request: bool,
     },
+    MacosOpenSettings {
+        permission: Descriptor,
+        options: Option<Options>,
+    },
+    MacosOpenSettingsApp {},
     WindowsStatus(Arguments),
     WindowsRequest(Arguments),
     WindowsOpenSettings(Arguments),
@@ -38,6 +45,15 @@ impl NativeCommand {
             } => macos_access(&permission, options.as_ref(), request)?
                 .serialize(serializer)
                 .map_err(|_| Error::Panic),
+            Self::MacosOpenSettings {
+                permission,
+                options,
+            } => macos_open_settings(&permission, options.as_ref())?
+                .serialize(serializer)
+                .map_err(|_| Error::Panic),
+            Self::MacosOpenSettingsApp {} => macos_open_settings_app()
+                .serialize(serializer)
+                .map_err(|_| Error::Panic),
             Self::WindowsStatus(arguments) => {
                 WindowsOperation::Status.invoke(arguments, serializer)
             }
@@ -52,7 +68,30 @@ impl NativeCommand {
 }
 
 #[cfg(target_os = "macos")]
-use system_permissions_macos::access as macos_access;
+use system_permissions_macos::{
+    access as macos_access, open_settings as macos_open_settings,
+    open_settings_app as macos_open_settings_app,
+};
+
+#[cfg(not(target_os = "macos"))]
+fn macos_open_settings(
+    permission: &Descriptor,
+    options: Option<&Options>,
+) -> Result<SettingsResult, Error> {
+    use permissions_core::{Platform, SettingsAdmission, admit_settings};
+
+    match admit_settings(permission, Platform::Macos, options)? {
+        SettingsAdmission::Complete { result } => Ok(result),
+        SettingsAdmission::Open { .. } => Ok(macos_open_settings_app()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_open_settings_app() -> SettingsResult {
+    PermissionResult::Failed {
+        error: permissions_core::OperationError::ApiUnavailable,
+    }
+}
 
 #[cfg(not(target_os = "macos"))]
 fn macos_access(

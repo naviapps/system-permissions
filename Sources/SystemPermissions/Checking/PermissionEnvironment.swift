@@ -10,7 +10,10 @@ public struct PermissionEnvironment: Sendable {
   private let accessHandler:
     @Sendable (PermissionType, PermissionOptions?, Bool) async
       -> PermissionOperationResult<PermissionStatus>
-  private let openURLHandler: @MainActor @Sendable (URL) -> Bool
+  private let settingsHandler:
+    @MainActor @Sendable (PermissionType, PermissionOptions?) throws -> PermissionOperationResult<
+      Bool
+    >
 
   /// Creates a macOS environment from side-effect closures.
   public init(
@@ -54,7 +57,19 @@ public struct PermissionEnvironment: Sendable {
       let result = await provider(type, options)
       return Task.isCancelled ? .supported(.unknown) : result.validatedForState()
     }
-    self.openURLHandler = openURL
+    self.settingsHandler = { type, options in
+      var input: [String: any Encodable] = [
+        "op": "admitSettings", "platform": platform.rawValue, "permission": type.descriptor,
+      ]
+      if let options { input["options"] = options }
+      let admission = try NativePermissions.call(input, as: SettingsAdmission.self)
+      try Task.checkCancellation()
+      if let result = admission.result { return result }
+      guard let url = admission.capability?.systemSettingsURL else {
+        throw PermissionContractError(code: "invalidResult", message: nil)
+      }
+      return openURL(url) ? .supported(true) : .failed(.openFailed)
+    }
   }
 
   /// Native adapters admit and execute the operation in a single call.
@@ -63,11 +78,13 @@ public struct PermissionEnvironment: Sendable {
     nativeAccess:
       @escaping @Sendable (PermissionType, PermissionOptions?, Bool) async
       -> PermissionOperationResult<PermissionStatus>,
-    openURL: @escaping @MainActor @Sendable (URL) -> Bool
+    nativeSettings:
+      @escaping @MainActor @Sendable (PermissionType, PermissionOptions?) throws
+      -> PermissionOperationResult<Bool>
   ) {
     self.platform = platform
     self.accessHandler = nativeAccess
-    self.openURLHandler = openURL
+    self.settingsHandler = nativeSettings
   }
 
   func access(
@@ -79,10 +96,19 @@ public struct PermissionEnvironment: Sendable {
   }
 
   @MainActor
-  func openURL(_ url: URL) throws -> Bool {
+  func openSettings(for type: PermissionType, options: PermissionOptions?) throws
+    -> PermissionOperationResult<Bool>
+  {
     try Task.checkCancellation()
-    return openURLHandler(url)
+    let result = try settingsHandler(type, options)
+    try Task.checkCancellation()
+    return result
   }
+}
+
+private struct SettingsAdmission: Decodable {
+  let capability: PermissionCapability?
+  let result: PermissionOperationResult<Bool>?
 }
 
 private struct AccessAdmission: Decodable {

@@ -5,8 +5,8 @@ mod store;
 mod wire;
 
 pub use metadata::{
-    AccessAdmission, BUILT_IN_IDS, Metadata, SettingsAdmission, WindowsPrivacy, admit_access,
-    admit_settings, metadata, windows_privacy,
+    AccessAdmission, BUILT_IN_IDS, MACOS_SETTINGS_APP_URL, Metadata, SettingsAdmission,
+    WindowsPrivacy, admit_access, admit_settings, metadata, windows_privacy,
 };
 pub use model::{
     Capability, Custom, Descriptor, Error, IdentifierValidationError, Identity, OperationError,

@@ -1,6 +1,9 @@
 //! macOS permission calls. The host controls scheduling and prompts.
 #![cfg(target_os = "macos")]
 
+mod settings;
+pub use settings::{open_settings, open_settings_app};
+
 use objc2_application_services::{
     AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
 };

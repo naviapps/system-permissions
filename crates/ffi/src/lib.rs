@@ -13,7 +13,7 @@ pub use asynchronous::{
 };
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 13u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 14u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -139,6 +139,9 @@ unsafe fn input<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 /// - `macosAccess {permission,options?,request}` admits the operation, selects
 ///   defaults for omitted options and returns the macOS status.
 ///   Use `request: false` for passive checks. The caller schedules explicit prompts.
+/// - `macosOpenSettings {permission,options?}` admits and opens the Settings
+///   destination. `macosOpenSettingsApp` opens System Settings without choosing
+///   a pane. Both require the main thread and return a boolean Settings result.
 /// - `windowsStatus {permission,options}` returns a status result.
 /// - `windowsRequest {permission,options}` returns `{result:status result}`.
 ///   Desktop Windows reports direct requests as unsupported without calling the OS.

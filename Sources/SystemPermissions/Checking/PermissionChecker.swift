@@ -41,34 +41,14 @@ public struct PermissionChecker: PermissionChecking {
   public func openSystemSettings(for type: PermissionType, options: PermissionOptions) async throws
     -> PermissionOperationResult<Bool>
   {
-    try await openSettings(for: type, options: options)
+    try await environment.openSettings(for: type, options: options)
   }
 
   /// Opens the default Settings destination selected during admission.
   public func openSystemSettings(for type: PermissionType) async throws
     -> PermissionOperationResult<Bool>
   {
-    try await openSettings(for: type, options: nil)
-  }
-
-  private func openSettings(for type: PermissionType, options: PermissionOptions?) async throws
-    -> PermissionOperationResult<Bool>
-  {
-    try Task.checkCancellation()
-    var input: [String: any Encodable] = [
-      "op": "admitSettings", "platform": platform.rawValue,
-      "permission": type.descriptor,
-    ]
-    if let options { input["options"] = options }
-    let admission = try NativePermissions.call(input, as: SettingsAdmission.self)
-    try Task.checkCancellation()
-    if let result = admission.result { return result }
-    guard let url = admission.capability?.systemSettingsURL else {
-      throw PermissionContractError(code: "invalidResult", message: nil)
-    }
-    let opened = try await environment.openURL(url)
-    try Task.checkCancellation()
-    return opened ? .supported(true) : .failed(.openFailed)
+    try await environment.openSettings(for: type, options: nil)
   }
 
   private func check(
@@ -79,9 +59,4 @@ public struct PermissionChecker: PermissionChecking {
     guard !Task.isCancelled else { return .supported(.unknown) }
     return result
   }
-}
-
-private struct SettingsAdmission: Decodable {
-  let capability: PermissionCapability?
-  let result: PermissionOperationResult<Bool>?
 }

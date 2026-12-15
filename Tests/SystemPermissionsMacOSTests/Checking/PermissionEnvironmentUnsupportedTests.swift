@@ -25,4 +25,26 @@ final class PermissionEnvironmentUnsupportedTests: XCTestCase {
         request, .unsupported(type.capability), "Expected unsupported request for \(type)")
     }
   }
+
+  func testLiveSettingsRejectsInvalidAndUnsupportedRequests() async throws {
+    let capability = PermissionCapability(
+      supportsStatusCheck: false, supportsRequest: false, systemSettingsURL: nil,
+      requiresRelaunch: true)
+    let permission = PermissionType.custom(
+      try CustomPermission(identifier: "test.host.settings", capability: capability))
+    let checker = PermissionChecker()
+
+    let unsupported = try await checker.openSystemSettings(for: permission)
+    XCTAssertEqual(unsupported, .unsupported(capability))
+    let invalidOptions = try await checker.openSystemSettings(
+      for: .camera, options: .photos(.addOnly))
+    XCTAssertEqual(invalidOptions, .failed(.invalidOptions))
+    do {
+      _ = try await checker.openSystemSettings(
+        for: .automation(targetApplication: "invalid target"))
+      XCTFail("Invalid descriptors must throw a contract error")
+    } catch let error as PermissionContractError {
+      XCTAssertEqual(error.code, "invalidTargetApplication")
+    }
+  }
 }

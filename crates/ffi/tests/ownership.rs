@@ -556,6 +556,25 @@ fn scoped_defaults_return_options_only_for_work_the_provider_may_run() {
     }
 }
 
+#[test]
+fn macos_settings_rejects_unadmitted_operations_without_opening_anything() {
+    expect_wire(
+        r#"{"op":"macosOpenSettings","permission":{"id":"camera"},"options":{"kind":"photos","photoAccessLevel":"addOnly"}}"#,
+        0,
+        r#"{"kind":"failed","error":"invalidOptions"}"#,
+    );
+    expect_wire(
+        r#"{"op":"macosOpenSettings","permission":{"id":"automation","targetApplication":"invalid target"}}"#,
+        1,
+        r#"{"error":"invalidTargetApplication"}"#,
+    );
+    expect_wire(
+        r#"{"op":"macosOpenSettingsApp","destination":"https://example.com"}"#,
+        1,
+        r#"{"error":"invalidJson"}"#,
+    );
+}
+
 #[cfg(not(windows))]
 #[test]
 fn explicit_windows_operations_never_infer_native_access_on_other_platforms() {

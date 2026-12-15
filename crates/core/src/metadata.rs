@@ -5,6 +5,9 @@ use crate::{
 };
 use serde::Serialize;
 
+/// The generic macOS destination for Settings without a specific pane.
+pub const MACOS_SETTINGS_APP_URL: &str = "x-apple.systempreferences:com.apple.systempreferences";
+
 pub(crate) struct BuiltIn {
     direct: bool,
     macos_settings: &'static str,
@@ -111,7 +114,7 @@ built_in_permissions! {
         ..privacy!(false, "AllFiles", None)
     },
     "automation" => privacy!(true, "Automation", Some("NSAppleEventsUsageDescription")),
-    "event_posting" => BuiltIn::privacy(true, "x-apple.systempreferences:com.apple.systempreferences", None),
+    "event_posting" => BuiltIn::privacy(true, MACOS_SETTINGS_APP_URL, None),
 }
 
 /// The built-in effects available to the Windows adapter after validation.
