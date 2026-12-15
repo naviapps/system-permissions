@@ -122,7 +122,8 @@ package enum NativePermissions {
     do {
       return try decode(result, as: AccessResult.self)
     } catch let failure as Failure
-      where ["invalidOptions", "invalidTargetApplication", "inputTooLarge"].contains(failure.code)
+      where ["invalidOptions", "invalidDescriptor", "invalidTargetApplication", "inputTooLarge"]
+      .contains(failure.code)
     {
       return .failed(.invalidOptions)
     } catch {

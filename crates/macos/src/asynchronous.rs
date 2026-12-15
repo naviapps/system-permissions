@@ -19,18 +19,20 @@ use permissions_core::{
     AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, Status, admit_access,
 };
 
-use super::API_UNAVAILABLE;
 use super::authorization::{notification_status, photo_level, photos_status, speech_status};
+use super::{API_UNAVAILABLE, access_admitted, boolean_status, event_posting_granted};
 
 const CANCELLED: PermissionResult = PermissionResult::Supported {
     value: Status::Unknown,
 };
 
-/// Admit and start an asynchronous framework operation on the caller's thread.
+/// Admit and start a macOS permission operation on the caller's thread.
 /// Contact and event store requests stay on the main queue while awaiting permission.
+/// Event posting requests check the existing grant on the main queue before prompting.
+/// Keep Automation calls off the main thread.
 /// Completion can run on the caller's thread, main queue or a framework callback thread.
-/// Observe cancellation before dispatch and before requesting access after a
-/// notification preflight. An already dispatched framework request cannot be undone.
+/// Observe cancellation before dispatch and around preflight checks.
+/// An already dispatched framework request cannot be undone.
 pub fn access_async(
     permission: &Descriptor,
     options: Option<&Options>,
@@ -42,7 +44,9 @@ pub fn access_async(
         complete(CANCELLED);
         return Ok(());
     }
-    let options = options.filter(|option| **option != Options::None);
+    // Live notifications treat explicit None as the framework's default mask.
+    let options =
+        options.filter(|option| permission.id != "notifications" || **option != Options::None);
     let options = match admit_access(permission, Platform::Macos, request, options)? {
         AccessAdmission::Complete { result } => {
             complete(result);
@@ -50,8 +54,18 @@ pub fn access_async(
         }
         AccessAdmission::Proceed { options } => options,
     };
-    if permission.id == "notifications" {
-        if can_use_notification_center() {
+    if cancelled() {
+        complete(CANCELLED);
+        return Ok(());
+    }
+    if let Some(custom) = &permission.custom {
+        complete(PermissionResult::Unsupported {
+            capability: custom.capability.clone(),
+        });
+        return Ok(());
+    }
+    match (permission.id.as_str(), request) {
+        ("notifications", _) if can_use_notification_center() => {
             let Options::Notifications {
                 notification_options,
             } = options
@@ -65,41 +79,69 @@ pub fn access_async(
                 cancelled,
                 complete,
             );
-        } else {
-            complete(API_UNAVAILABLE);
         }
-        return Ok(());
+        ("notifications", _) => complete(API_UNAVAILABLE),
+        ("event_posting", true) => DispatchQueue::main().exec_async(move || {
+            complete(request_event_posting(
+                || event_posting_granted(false),
+                || event_posting_granted(true),
+                cancelled,
+            ));
+        }),
+        ("contacts", true) => request_store(StoreAccess::Contacts, cancelled, complete),
+        ("calendars", true) => request_store(StoreAccess::Calendars, cancelled, complete),
+        ("reminders", true) => request_store(StoreAccess::Reminders, cancelled, complete),
+        (permission @ ("camera" | "microphone" | "photos" | "speech_recognition"), true) => {
+            request_authorization(permission, options, move |result| {
+                complete(if cancelled() { CANCELLED } else { result });
+            });
+        }
+        _ => {
+            let result = access_admitted(permission, options, request)?;
+            complete(if cancelled() { CANCELLED } else { result });
+        }
     }
-    if !request {
-        complete(API_UNAVAILABLE);
-        return Ok(());
-    }
+    Ok(())
+}
+
+fn request_event_posting(
+    preflight: impl FnOnce() -> bool,
+    request: impl FnOnce() -> bool,
+    cancelled: impl Fn() -> bool,
+) -> PermissionResult {
     if cancelled() {
-        complete(CANCELLED);
-        return Ok(());
+        return CANCELLED;
     }
-    if let Some(store) = match permission.id.as_str() {
-        "contacts" => Some(StoreAccess::Contacts),
-        "calendars" => Some(StoreAccess::Calendars),
-        "reminders" => Some(StoreAccess::Reminders),
-        _ => None,
-    } {
-        request_store(store, cancelled, complete);
-        return Ok(());
+    let already_granted = preflight();
+    if cancelled() {
+        return CANCELLED;
     }
-    let complete = move |result| complete(if cancelled() { CANCELLED } else { result });
+    let granted = already_granted || request();
+    if cancelled() {
+        CANCELLED
+    } else {
+        boolean_status(granted)
+    }
+}
+
+fn request_authorization(
+    permission: &str,
+    options: Options,
+    complete: impl FnOnce(PermissionResult) + Send + 'static,
+) {
     // SAFETY: The frameworks accept their own declared types and heap blocks.
     // Blocks convert synchronous input to Rust values and complete at most once.
     unsafe {
-        match permission.id.as_str() {
+        match permission {
             "camera" | "microphone" => {
-                let media = if permission.id == "camera" {
+                let media = if permission == "camera" {
                     AVMediaTypeVideo
                 } else {
                     AVMediaTypeAudio
                 };
                 if let Some(media) = media {
-                    let once = once(move |granted: Bool| complete(boolean_status(granted)));
+                    let once =
+                        once(move |granted: Bool| complete(boolean_status(granted.as_bool())));
                     let callback = RcBlock::new(once);
                     AVCaptureDevice::requestAccessForMediaType_completionHandler(media, &callback);
                 } else {
@@ -119,10 +161,9 @@ pub fn access_async(
                 let callback = RcBlock::new(once);
                 SFSpeechRecognizer::requestAuthorization(&callback);
             }
-            _ => complete(API_UNAVAILABLE),
+            _ => unreachable!("only framework authorization requests are dispatched here"),
         }
     }
-    Ok(())
 }
 
 enum StoreAccess {
@@ -189,14 +230,6 @@ fn supported(value: Status) -> PermissionResult {
     PermissionResult::Supported { value }
 }
 
-fn boolean_status(granted: Bool) -> PermissionResult {
-    supported(if granted.as_bool() {
-        Status::Granted
-    } else {
-        Status::Denied
-    })
-}
-
 fn once<T>(callback: impl FnOnce(T) + Send) -> impl Fn(T) + Send + Sync {
     let callback = Mutex::new(Some(callback));
     move |input| {
@@ -216,7 +249,7 @@ fn access_handler(
     let once = once(complete);
     RcBlock::new(move |granted: Bool, error: *mut NSError| {
         once(if error.is_null() {
-            boolean_status(granted)
+            boolean_status(granted.as_bool())
         } else {
             API_UNAVAILABLE
         });

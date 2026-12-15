@@ -66,15 +66,15 @@ impl Drop for Pending {
     }
 }
 
-/// Starts a macOS completion-handler permission operation. Input is UTF-8 JSON
-/// `{permission,options?,request:bool}`, with the same option rules as `macosAccess`.
-/// Use `request: false` only for a passive notification observation with this API.
-/// A request that passes platform admission may prompt. The host schedules this call.
+/// Starts a macOS permission operation. Input is UTF-8 JSON
+/// `{permission,options?,request:bool}`. Use `request: false` for passive checks.
+/// Omitted options use platform defaults, as does an explicit None for notifications.
+/// An admitted request may prompt. Keep Automation calls off the main thread.
 ///
 /// True promises one completion with an owned result, possibly before this function
 /// returns. False means a callback was missing and no callback or OS effect occurred.
-/// Contact and event store requests are submitted from the macOS main queue.
-/// Cancellation is observed before dispatch and around notification preflight.
+/// Contact, calendar, reminder and event posting requests run on the macOS main queue.
+/// Cancellation is observed before dispatch and around notification and event posting preflight.
 /// It does not dismiss an already dispatched OS prompt.
 ///
 /// # Safety

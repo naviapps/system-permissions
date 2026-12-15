@@ -44,6 +44,14 @@ pub fn access(
         AccessAdmission::Complete { result } => return Ok(result),
         AccessAdmission::Proceed { options } => options,
     };
+    access_admitted(permission, options, request)
+}
+
+fn access_admitted(
+    permission: &Descriptor,
+    options: Options,
+    request: bool,
+) -> Result<PermissionResult, Error> {
     let granted = match (permission.id.as_str(), request) {
         ("accessibility", false) => {
             // SAFETY: This query takes no arguments and has no thread affinity.
@@ -52,8 +60,7 @@ pub fn access(
         ("accessibility", true) => request_accessibility(),
         ("input_monitoring", false) => CGPreflightListenEventAccess(),
         ("input_monitoring", true) => CGRequestListenEventAccess(),
-        ("event_posting", false) => CGPreflightPostEventAccess(),
-        ("event_posting", true) => CGRequestPostEventAccess(),
+        ("event_posting", request) => event_posting_granted(request),
         ("screen_recording", false) => CGPreflightScreenCaptureAccess(),
         ("screen_recording", true) => CGRequestScreenCaptureAccess(),
         ("automation", prompt) => {
@@ -66,13 +73,25 @@ pub fn access(
         (permission, false) => return Ok(authorization::observe(permission, options)),
         _ => return Ok(API_UNAVAILABLE),
     };
-    Ok(PermissionResult::Supported {
+    Ok(boolean_status(granted))
+}
+
+fn boolean_status(granted: bool) -> PermissionResult {
+    PermissionResult::Supported {
         value: if granted {
             Status::Granted
         } else {
             Status::Denied
         },
-    })
+    }
+}
+
+fn event_posting_granted(request: bool) -> bool {
+    if request {
+        CGRequestPostEventAccess()
+    } else {
+        CGPreflightPostEventAccess()
+    }
 }
 
 fn request_accessibility() -> bool {

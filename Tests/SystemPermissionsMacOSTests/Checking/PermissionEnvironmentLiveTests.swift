@@ -1,44 +1,10 @@
+import Foundation
 import SystemPermissions
 import XCTest
 
 @testable import SystemPermissionsMacOS
 
 final class PermissionEnvironmentLiveTests: XCTestCase {
-  func testEventPostingObservesAndRequestsItsOwnGrant() {
-    var requests = 0
-    func request() -> PermissionOperationResult<PermissionStatus> {
-      requests += 1
-      return .supported(.granted)
-    }
-    XCTAssertEqual(
-      eventPostingAccess(preflight: { .supported(.granted) }, request: request),
-      .supported(.granted))
-    XCTAssertEqual(
-      eventPostingAccess(preflight: { .failed(.apiUnavailable) }, request: request),
-      .failed(.apiUnavailable))
-    XCTAssertEqual(requests, 0)
-    XCTAssertEqual(
-      eventPostingAccess(preflight: { .supported(.denied) }, request: request), .supported(.granted)
-    )
-    XCTAssertEqual(requests, 1)
-  }
-
-  func testEventPostingCancellationBetweenPreflightAndRequestSkipsPrompt() async {
-    let task = Task {
-      eventPostingAccess(
-        preflight: {
-          withUnsafeCurrentTask { $0?.cancel() }
-          return .supported(.denied)
-        },
-        request: {
-          XCTFail("Cancellation before the request must skip the prompt")
-          return .supported(.granted)
-        })
-    }
-    let result = await task.value
-    XCTAssertEqual(result, .supported(.unknown))
-  }
-
   func testLiveStatusClosureReturnsResultsForCLISafeTypes() async throws {
     let checker = PermissionChecker()
     let results = await [
@@ -68,7 +34,7 @@ final class PermissionEnvironmentLiveTests: XCTestCase {
     }
   }
 
-  func testNativeAccessRejectsInvalidInputBeforeRequestingPermissions() async {
+  func testNativeAccessRejectsInvalidInputBeforeRequestingPermissions() async throws {
     let checker = PermissionChecker()
     let wrongOptions = await checker.requestAccess(
       for: .eventPosting, options: .photos(.addOnly))
@@ -76,9 +42,30 @@ final class PermissionEnvironmentLiveTests: XCTestCase {
       for: .notifications, options: .photos(.addOnly))
     let invalidTarget = await checker.requestAccess(
       for: .automation(targetApplication: "invalid target"))
+    let invalidCapability = PermissionCapability(
+      supportsStatusCheck: true, supportsRequest: true,
+      systemSettingsURL: try XCTUnwrap(URL(string: "relative")), requiresRelaunch: false)
+    let invalidType = PermissionType.custom(
+      try CustomPermission(identifier: "test.invalid.permission", capability: invalidCapability))
+    let invalidCustom = await checker.requestAccess(for: invalidType)
 
     XCTAssertEqual(wrongOptions, .failed(.invalidOptions))
     XCTAssertEqual(wrongAsyncOptions, .failed(.invalidOptions))
     XCTAssertEqual(invalidTarget, .failed(.invalidOptions))
+    XCTAssertEqual(invalidCustom, .failed(.invalidOptions))
+  }
+
+  func testNativeAccessRetainsCustomCapabilityWithoutDispatchingAnEffect() async throws {
+    let capability = PermissionCapability(
+      supportsStatusCheck: true, supportsRequest: true, systemSettingsURL: nil,
+      requiresRelaunch: true)
+    let permission = PermissionType.custom(
+      try CustomPermission(identifier: "test.host.permission", capability: capability))
+    let checker = PermissionChecker()
+    let status = await checker.status(for: permission)
+    let request = await checker.requestAccess(for: permission)
+
+    XCTAssertEqual(status, .unsupported(capability))
+    XCTAssertEqual(request, .unsupported(capability))
   }
 }

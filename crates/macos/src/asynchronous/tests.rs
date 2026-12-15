@@ -4,6 +4,55 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, channel};
 
+#[test]
+fn event_posting_only_requests_access_after_a_denied_preflight() {
+    let observation = request_event_posting(|| true, || panic!("already granted"), || false);
+    assert_eq!(observation, supported(Status::Granted));
+    for granted in [false, true] {
+        let observation = request_event_posting(|| false, || granted, || false);
+        assert_eq!(observation, boolean_status(granted));
+    }
+}
+
+#[test]
+fn event_posting_checks_cancellation_before_and_after_native_effects() {
+    use std::cell::Cell;
+
+    let cancelled = Cell::new(true);
+    assert_eq!(
+        request_event_posting(
+            || panic!("cancelled before preflight"),
+            || panic!("cancelled before request"),
+            || cancelled.get()
+        ),
+        CANCELLED
+    );
+    cancelled.set(false);
+    assert_eq!(
+        request_event_posting(
+            || {
+                cancelled.set(true);
+                false
+            },
+            || panic!("cancelled between preflight and request"),
+            || cancelled.get()
+        ),
+        CANCELLED
+    );
+    cancelled.set(false);
+    assert_eq!(
+        request_event_posting(
+            || false,
+            || {
+                cancelled.set(true);
+                true
+            },
+            || cancelled.get()
+        ),
+        CANCELLED
+    );
+}
+
 #[derive(Clone)]
 struct Fixture {
     operations: Arc<Mutex<VecDeque<Operation>>>,

@@ -80,6 +80,17 @@ static void test_async_macos_access(void) {
     assert(system_permissions_macos_access_async(
         wrong_options, sizeof wrong_options - 1, &mismatch, async_cancelled, async_complete));
     expect(mismatch.result, 0, "{\"kind\":\"failed\",\"error\":\"invalidOptions\"}");
+
+    static const uint8_t passive[] =
+        "{\"permission\":{\"id\":\"event_posting\"},\"request\":false}";
+    struct AsyncObservation status = {0};
+    assert(system_permissions_macos_access_async(
+        passive, sizeof passive - 1, &status, async_cancelled, async_complete));
+    char *observed = copy_result(status.result, 0);
+    assert(strcmp(observed, "{\"kind\":\"supported\",\"value\":\"granted\"}") == 0 ||
+           strcmp(observed, "{\"kind\":\"supported\",\"value\":\"denied\"}") == 0);
+    free(observed);
+    system_permissions_result_free(status.result);
 #endif
 }
 

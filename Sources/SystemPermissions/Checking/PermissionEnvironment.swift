@@ -7,11 +7,6 @@ public struct PermissionEnvironment: Sendable {
   /// Platform whose permission metadata describes the injected effects.
   public let platform: PermissionPlatform
 
-  package typealias NativeAccess =
-    @Sendable (PermissionType, PermissionOptions?, Bool) async -> PermissionOperationResult<
-      PermissionStatus
-    >?
-
   private let accessHandler:
     @Sendable (PermissionType, PermissionOptions?, Bool) async
       -> PermissionOperationResult<PermissionStatus>
@@ -41,28 +36,8 @@ public struct PermissionEnvironment: Sendable {
       PermissionOperationResult<PermissionStatus>,
     openURL: @escaping @MainActor @Sendable (URL) -> Bool
   ) {
-    self.init(
-      platform: platform, nativeAccess: nil, status: status,
-      requestAccess: requestAccess, openURL: openURL)
-  }
-
-  /// Native adapters may complete a permission that they admit and execute in one call.
-  package init(
-    platform: PermissionPlatform,
-    nativeAccess: NativeAccess?,
-    status:
-      @escaping @Sendable (PermissionType, PermissionOptions) async
-      -> PermissionOperationResult<PermissionStatus>,
-    requestAccess:
-      @escaping @Sendable (PermissionType, PermissionOptions) async
-      -> PermissionOperationResult<PermissionStatus>,
-    openURL: @escaping @MainActor @Sendable (URL) -> Bool
-  ) {
     self.platform = platform
     self.accessHandler = { type, options, request in
-      if let nativeAccess, let result = await nativeAccess(type, options, request) {
-        return result
-      }
       guard !Task.isCancelled else { return .supported(.unknown) }
       var input: [String: any Encodable] = [
         "op": "admitAccess", "platform": platform.rawValue, "request": request,
@@ -79,6 +54,19 @@ public struct PermissionEnvironment: Sendable {
       let result = await provider(type, options)
       return Task.isCancelled ? .supported(.unknown) : result.validatedForState()
     }
+    self.openURLHandler = openURL
+  }
+
+  /// Native adapters admit and execute the operation in a single call.
+  package init(
+    platform: PermissionPlatform,
+    nativeAccess:
+      @escaping @Sendable (PermissionType, PermissionOptions?, Bool) async
+      -> PermissionOperationResult<PermissionStatus>,
+    openURL: @escaping @MainActor @Sendable (URL) -> Bool
+  ) {
+    self.platform = platform
+    self.accessHandler = nativeAccess
     self.openURLHandler = openURL
   }
 

@@ -13,7 +13,7 @@ pub use asynchronous::{
 };
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 12u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 13u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
