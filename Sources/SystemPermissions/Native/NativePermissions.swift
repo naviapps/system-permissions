@@ -85,34 +85,81 @@ package enum NativePermissions {
       return nil
     }
 
+    let result: AccessResult? = await waitForOperation { context in
+      data.withUnsafeBytes { bytes in
+        system_permissions_macos_access_result_async(
+          bytes.bindMemory(to: UInt8.self).baseAddress, data.count, context,
+          { @Sendable context in PendingOperation<AccessResult>.isCancelled(context) },
+          { @Sendable context, result in
+            guard let context else {
+              system_permissions_access_result_free(result)
+              return
+            }
+            PendingOperation<AccessResult>.resume(context, with: result.map(AccessResult.init))
+          })
+      }
+    }
+    return Task.isCancelled ? nil : result
+  }
+
+  // Transferred by the completion callback and consumed on the main actor.
+  package final class RefreshBatch: @unchecked Sendable {
+    private var owner: OpaquePointer?
+
+    fileprivate init(_ owner: OpaquePointer) { self.owner = owner }
+
+    deinit {
+      if let owner {
+        system_permissions_result_free(system_permissions_store_complete_refresh(owner, true))
+      }
+    }
+
+    @MainActor
+    package func complete() throws -> [PermissionState.ResultChange] {
+      guard let owner else {
+        throw Failure(code: "invalidResult", message: "Native refresh batch already completed.")
+      }
+      self.owner = nil
+      return try decode(
+        system_permissions_store_complete_refresh(owner, Task.isCancelled),
+        as: [PermissionState.ResultChange].self)
+    }
+  }
+
+  @MainActor
+  fileprivate static func observeMacOSStore(_ store: OpaquePointer) async throws -> RefreshBatch? {
+    let batch: RefreshBatch? = await waitForOperation { context in
+      system_permissions_macos_store_refresh_all_async(
+        store, context,
+        { @Sendable context in PendingOperation<RefreshBatch>.isCancelled(context) },
+        { @Sendable context, batch in
+          guard let context else {
+            system_permissions_result_free(system_permissions_store_complete_refresh(batch, true))
+            return
+          }
+          PendingOperation<RefreshBatch>.resume(context, with: batch.map(RefreshBatch.init))
+        })
+    }
+    if batch == nil, !Task.isCancelled {
+      throw Failure(code: "invalidResult", message: "Missing native refresh batch.")
+    }
+    return batch
+  }
+
+  nonisolated(nonsending) private static func waitForOperation<Result: Sendable>(
+    _ start: (UnsafeMutableRawPointer) -> Bool
+  ) async -> Result? {
     let cancelled = OSAllocatedUnfairLock(initialState: false)
-    let result: AccessResult? = await withTaskCancellationHandler {
+    return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         guard !Task.isCancelled else {
           continuation.resume(returning: nil)
           return
         }
-        let pending = PendingAccess(cancelled: cancelled, continuation: continuation)
+        let pending = PendingOperation(cancelled: cancelled, continuation: continuation)
         let owner = Unmanaged.passRetained(pending)
-        // Completion may be called inline or on the system framework's callback queue.
-        let started = data.withUnsafeBytes { bytes in
-          system_permissions_macos_access_result_async(
-            bytes.bindMemory(to: UInt8.self).baseAddress, data.count, owner.toOpaque(),
-            { context in
-              guard let context else { return true }
-              return Unmanaged<PendingAccess>.fromOpaque(context).takeUnretainedValue()
-                .cancelled.withLock { $0 }
-            },
-            { context, result in
-              guard let context else {
-                system_permissions_access_result_free(result)
-                return
-              }
-              let pending = Unmanaged<PendingAccess>.fromOpaque(context).takeRetainedValue()
-              pending.continuation.resume(returning: result.map(AccessResult.init))
-            })
-        }
-        if !started {
+        // Completion may be called inline or on a framework callback queue.
+        if !start(owner.toOpaque()) {
           owner.release()
           continuation.resume(returning: nil)
         }
@@ -120,19 +167,29 @@ package enum NativePermissions {
     } onCancel: {
       cancelled.withLock { $0 = true }
     }
-    return Task.isCancelled ? nil : result
   }
 
-  private final class PendingAccess {
+  private final class PendingOperation<Result: Sendable> {
     let cancelled: OSAllocatedUnfairLock<Bool>
-    let continuation: CheckedContinuation<AccessResult?, Never>
+    let continuation: CheckedContinuation<Result?, Never>
 
     init(
       cancelled: OSAllocatedUnfairLock<Bool>,
-      continuation: CheckedContinuation<AccessResult?, Never>
+      continuation: CheckedContinuation<Result?, Never>
     ) {
       self.cancelled = cancelled
       self.continuation = continuation
+    }
+
+    static func isCancelled(_ context: UnsafeMutableRawPointer?) -> Bool {
+      guard let context else { return true }
+      return Unmanaged<PendingOperation>.fromOpaque(context).takeUnretainedValue()
+        .cancelled.withLock { $0 }
+    }
+
+    static func resume(_ context: UnsafeMutableRawPointer, with result: Result?) {
+      Unmanaged<PendingOperation>.fromOpaque(context).takeRetainedValue()
+        .continuation.resume(returning: result)
     }
   }
 
@@ -228,6 +285,11 @@ package final class PermissionState {
 
   package func admitAllRefreshes() throws -> [RefreshAdmission] {
     try call(["op": "admitAllRefreshes"])
+  }
+
+  @MainActor
+  package func observeMacOS() async throws -> NativePermissions.RefreshBatch? {
+    try await NativePermissions.observeMacOSStore(owner)
   }
 
   package func complete(

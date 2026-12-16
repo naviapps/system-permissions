@@ -5,17 +5,22 @@ use permissions_core::{
 };
 use serde::{Serialize, Serializer};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 mod asynchronous;
 mod platform;
+mod refresh;
 pub use asynchronous::{
     SystemPermissionsAccessCompletion, SystemPermissionsCancel, SystemPermissionsCompletion,
     system_permissions_macos_access_async, system_permissions_macos_access_result_async,
 };
+pub use refresh::{
+    SystemPermissionsRefreshBatch, SystemPermissionsRefreshCompletion,
+    system_permissions_macos_store_refresh_all_async, system_permissions_store_complete_refresh,
+};
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 15u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 16u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -48,8 +53,9 @@ pub struct SystemPermissionsResultView {
     pub length: usize,
 }
 
+#[derive(Clone)]
 pub struct SystemPermissionsStore {
-    state: Mutex<Store>,
+    state: Arc<Mutex<Store>>,
 }
 
 impl SystemPermissionsStore {
@@ -279,7 +285,7 @@ pub unsafe extern "C" fn system_permissions_access_result_free(
 pub extern "C" fn system_permissions_store_new() -> *mut SystemPermissionsStore {
     catch_unwind(|| {
         Box::into_raw(Box::new(SystemPermissionsStore {
-            state: Mutex::new(Store::new()),
+            state: Arc::new(Mutex::new(Store::new())),
         }))
     })
     .unwrap_or(std::ptr::null_mut())

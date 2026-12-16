@@ -42,40 +42,36 @@ public final class SystemPermissionsStore: ObservableObject {
     PermissionStatus
   >] {
     guard !Task.isCancelled else { return results }
+    if nativeAccess != nil {
+      if let batch = try await state.observeMacOS() {
+        try publish(batch.complete())
+      }
+      return results
+    }
     let admissions = try state.admitAllRefreshes()
     let tokens = admissions.map(\.token)
     guard admissions.allSatisfy({ trackedTypes.indices.contains($0.index) }) else {
       _ = try state.complete(tokens, observations: nil)
       throw PermissionContractError(code: "invalidResult", message: "Invalid tracked result index.")
     }
-    if let nativeAccess {
-      let observations = await collectRefreshes(admissions) { type in
-        await nativeAccess(type, nil, false)
-      }
-      try publish(
-        state.completeAccess(tokens, observations: Task.isCancelled ? nil : observations))
-    } else {
-      let observations = await collectRefreshes(admissions) { [permissionChecker] type in
-        await permissionChecker.status(for: type)
-      }
-      try publish(state.complete(tokens, observations: Task.isCancelled ? nil : observations))
-    }
+    let observations = await collectRefreshes(admissions)
+    try publish(state.complete(tokens, observations: Task.isCancelled ? nil : observations))
     return results
   }
 
-  private func collectRefreshes<Observation: Sendable>(
-    _ admissions: [PermissionState.RefreshAdmission],
-    observe: @escaping @Sendable (PermissionType) async -> Observation?
-  ) async -> [Observation?] {
-    await withTaskGroup(of: (Int, Observation?).self) { group in
+  private func collectRefreshes(
+    _ admissions: [PermissionState.RefreshAdmission]
+  ) async -> [PermissionOperationResult<PermissionStatus>?] {
+    await withTaskGroup(of: (Int, PermissionOperationResult<PermissionStatus>?).self) { group in
       for (position, admission) in admissions.enumerated() {
         let type = trackedTypes[admission.index]
-        let added = group.addTaskUnlessCancelled {
-          return (position, Task.isCancelled ? nil : await observe(type))
+        let added = group.addTaskUnlessCancelled { [permissionChecker] in
+          return (position, Task.isCancelled ? nil : await permissionChecker.status(for: type))
         }
         if !added { break }
       }
-      var observations = [Observation?](repeating: nil, count: admissions.count)
+      var observations = [PermissionOperationResult<PermissionStatus>?](
+        repeating: nil, count: admissions.count)
       for await (position, result) in group {
         observations[position] = result
       }

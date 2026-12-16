@@ -35,6 +35,11 @@ extension PermissionType {
       capability: native.capability)
   }
 
+  /// Usage description keys required for this permission type and permission options.
+  public func usageDescriptionKeys(for options: PermissionOptions) -> [UsageDescriptionKey] {
+    (try? metadata(on: .macOS, options: options))?.usageDescriptionKeys ?? []
+  }
+
   /// Default options for the macOS adapter.
   public var defaultOptions: PermissionOptions {
     defaultOptions(on: .macOS)

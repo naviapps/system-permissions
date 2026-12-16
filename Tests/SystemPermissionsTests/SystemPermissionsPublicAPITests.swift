@@ -80,8 +80,7 @@ final class SystemPermissionsPublicAPITests: XCTestCase {
     _ = await checker.requestAccess(for: .camera)
     _ = try await checker.openSystemSettings(for: .screenRecording, options: .none)
     _ = PermissionType.screenRecording.capability
-    _ = PermissionType.camera.missingUsageDescriptions()
-    _ = PermissionType.photos.missingUsageDescriptions(options: .photos(.addOnly))
+    _ = try PermissionType.photos.metadata(on: .macOS, options: .photos(.addOnly))
     _ = PermissionStatusObserver.throwingUpdates(
       for: [.camera, .microphone, .contacts],
       using: PublicPermissionChecker()

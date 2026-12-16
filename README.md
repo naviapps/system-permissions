@@ -213,10 +213,10 @@ dispatch prevents the effect. Cancellation after dispatch can discard the
 acknowledgement. A launch acknowledgement conveys only whether Settings opened.
 
 `PermissionType.metadata(on:options:)` returns the platform's capabilities and
-required Info.plist usage-description keys. Use `missingUsageDescriptions(in:options:)`
-to check a macOS bundle. `UsageDescriptionKey(rawValue:)` validates host-defined
-keys through Rust. Keys encode as JSON strings with their exact spelling. Custom
-permission metadata removes exact duplicates in first-occurrence order. A capability exposes
+required Info.plist usage-description keys. `UsageDescriptionKey(rawValue:)`
+validates host-defined keys through Rust. Keys encode as JSON strings with their
+exact spelling. Custom permission metadata removes exact duplicates in
+first-occurrence order. A capability exposes
 its Settings destination as `systemSettingsURL` and its exact string for encoding
 and equality as `systemSettingsURLString`.
 Use `PermissionType.decodeJSON(_:)` for external UTF-8 JSON to validate the original
@@ -281,7 +281,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 15. Ship the bindings, native library and C header
+The native contract uses ABI 16. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -294,6 +294,18 @@ Results own their bytes; copy borrowed views before releasing the result. Store
 calls serialize state access and do not call host code while holding a lock.
 Read JSON object members by name. Freeing a store requires exclusive ownership
 and no concurrent callers.
+
+Use `system_permissions_macos::missing_usage_descriptions` in place of the
+former Swift `missingUsageDescriptions(in:options:)` helper. Pass the bundle,
+permission descriptor and optional permission options. The audit reports absent,
+non-string, empty and whitespace-only values from the raw Info.plist in metadata
+order. Invalid descriptors or options return a contract error.
+
+```rust
+let photos = system_permissions::Descriptor::built_in("photos")?;
+let bundle = objc2_foundation::NSBundle::mainBundle();
+let missing = system_permissions_macos::missing_usage_descriptions(&photos, None, &bundle)?;
+```
 
 Call `system_permissions_macos_access_async` with a JSON object containing
 `permission`, optional `options` and a boolean `request`. Pass `request: false`
@@ -334,12 +346,17 @@ read the stored result in one store call. Separate cleanup still applies when
 the provider throws before completion or Rust rejects the update.
 `admitAllRefreshes` reserves work for all tracked scopes in one call and returns
 their tracking indices and tokens. It skips scopes with pending requests. A
-newer request supersedes earlier work. The live Swift store uses
-`system_permissions_store_complete_access` to pass the original token list and
-borrow the matching Rust observations. A null observation array abandons the
-batch and a null item reports API unavailable. The caller retains ownership of
-every observation. Rust retires the reservations and returns the changed results
-in the same transaction.
+newer request supersedes earlier work. The live Swift store batches native
+status checks through `system_permissions_macos_store_refresh_all_async`, which
+reserves scopes and collects observations in Rust. Pass its owned batch to
+`system_permissions_store_complete_refresh` exactly once on the publication
+queue. It retires reservations and returns the changed results in one transaction.
+Pass `true` for cancellation to retire the batch without publishing.
+
+For individual native observations, `system_permissions_store_complete_access`
+borrows Rust results in token order. A null observation array abandons the batch
+and a null item reports API unavailable. The caller retains ownership of every
+observation.
 
 Injected Swift providers and C hosts with JSON observations use
 `system_permissions_store_complete`. A malformed capability becomes an

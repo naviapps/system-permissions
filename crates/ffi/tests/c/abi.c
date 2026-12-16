@@ -40,6 +40,7 @@ struct AsyncObservation {
     unsigned cancellation_checks;
     SystemPermissionsResult *result;
     SystemPermissionsAccessResult *access_result;
+    SystemPermissionsRefreshBatch *refresh_batch;
 };
 
 static bool async_cancelled(void *context) {
@@ -58,6 +59,31 @@ static void async_access_complete(void *context, SystemPermissionsAccessResult *
     struct AsyncObservation *observation = context;
     assert(observation->access_result == NULL && result != NULL);
     observation->access_result = result;
+}
+
+static void async_refresh_complete(void *context, SystemPermissionsRefreshBatch *batch) {
+    struct AsyncObservation *observation = context;
+    assert(observation->refresh_batch == NULL && batch != NULL);
+    observation->refresh_batch = batch;
+}
+
+static void test_cancelled_store_refresh(void) {
+    SystemPermissionsStore *store = system_permissions_store_new();
+    assert(store != NULL);
+    system_permissions_result_free(store_call(store, "{\"op\":\"track\",\"permissions\":[{\"id\":\"camera\"}]}"));
+
+    struct AsyncObservation cancelled = {.cancelled = true};
+    assert(!system_permissions_macos_store_refresh_all_async(
+        store, &cancelled, async_cancelled, NULL));
+    assert(cancelled.cancellation_checks == 0);
+    assert(system_permissions_macos_store_refresh_all_async(
+        store, &cancelled, async_cancelled, async_refresh_complete));
+    assert(cancelled.cancellation_checks == 1);
+    expect(store_call(store, "{\"op\":\"admit\",\"permission\":{\"id\":\"camera\"},\"kind\":\"request\"}"),
+           0, "{\"token\":1}");
+    system_permissions_store_free(store);
+    expect(system_permissions_store_complete_refresh(cancelled.refresh_batch, true), 0, "[]");
+    expect(system_permissions_store_complete_refresh(NULL, true), 1, "{\"error\":\"invalidBuffer\"}");
 }
 
 static void test_async_macos_access(void) {
@@ -166,6 +192,7 @@ static void test_contract(void) {
     assert(system_permissions_abi_version() == SYSTEM_PERMISSIONS_ABI_VERSION);
     test_async_macos_access();
     test_access_result();
+    test_cancelled_store_refresh();
     SystemPermissionsResultView absent = system_permissions_result_view(NULL);
     assert(absent.status == 1 && absent.data == NULL && absent.length == 0);
     system_permissions_result_free(NULL);

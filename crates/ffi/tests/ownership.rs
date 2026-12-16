@@ -54,6 +54,119 @@ unsafe fn store_complete(
     }
 }
 
+unsafe fn observe_store(store: *mut SystemPermissionsStore) -> *mut SystemPermissionsRefreshBatch {
+    use std::{ffi::c_void, sync::mpsc, time::Duration};
+
+    unsafe extern "C" fn cancelled(_: *mut c_void) -> bool {
+        false
+    }
+
+    unsafe extern "C" fn complete(context: *mut c_void, batch: *mut SystemPermissionsRefreshBatch) {
+        let sender = unsafe { Box::from_raw(context.cast::<mpsc::Sender<usize>>()) };
+        if sender.send(batch.expose_provenance()).is_err() {
+            let result = unsafe { system_permissions_store_complete_refresh(batch, true) };
+            unsafe { system_permissions_result_free(result) };
+        }
+    }
+
+    let (sender, receiver) = mpsc::channel::<usize>();
+    let context = Box::into_raw(Box::new(sender)).cast();
+    assert!(unsafe {
+        system_permissions_macos_store_refresh_all_async(
+            store,
+            context,
+            Some(cancelled),
+            Some(complete),
+        )
+    });
+    let address = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::ptr::with_exposed_provenance_mut(address)
+}
+
+#[test]
+fn native_refresh_keeps_results_private_until_commit_and_preserves_newer_requests() {
+    let capability = json!({
+        "supportsStatusCheck": false, "supportsRequest": false, "requiresRelaunch": false,
+    });
+    let custom =
+        |id: &str| json!({"id":id,"custom":{"capability":capability,"usageDescriptionKeys":[]}});
+    let pending = custom("test.pending");
+    let superseded = custom("test.superseded");
+    let observed = custom("test.observed");
+    let unknown = json!({"kind":"supported","value":"unknown"});
+    let observation = if cfg!(target_os = "macos") {
+        json!({"kind":"unsupported","capability":capability})
+    } else {
+        json!({"kind":"failed","error":"apiUnavailable"})
+    };
+    unsafe {
+        let store = system_permissions_store_new();
+        store_query(
+            store,
+            json!({"op":"track","permissions":[pending,superseded,observed]}),
+        );
+        assert_eq!(
+            store_query(
+                store,
+                json!({"op":"admit","permission":pending,"kind":"request"})
+            ),
+            (0, json!({"token":1})),
+        );
+        let batch = observe_store(store);
+        assert_eq!(
+            store_query(store, json!({"op":"get","permission":observed})),
+            (0, unknown.clone()),
+        );
+        assert_eq!(
+            store_query(
+                store,
+                json!({"op":"admit","permission":superseded,"kind":"request"})
+            ),
+            (0, json!({"token":4})),
+        );
+        assert_eq!(
+            copied(system_permissions_store_complete_refresh(batch, false)),
+            (0, json!([{"index":2,"result":observation}])),
+        );
+        for permission in [pending, superseded] {
+            assert_eq!(
+                store_query(store, json!({"op":"get","permission":permission})),
+                (0, unknown.clone()),
+            );
+        }
+        for token in [1, 4] {
+            assert_eq!(
+                store_query(store, json!({"op":"finish","token":token})),
+                (0, json!({"finished":true})),
+            );
+        }
+        system_permissions_store_free(store);
+    }
+}
+
+#[test]
+fn cancelling_completed_native_refresh_retires_the_batch_without_publishing() {
+    let permission = json!({"id":"full_disk_access"});
+    unsafe {
+        let store = system_permissions_store_new();
+        store_query(store, json!({"op":"track","permissions":[permission]}));
+        let batch = observe_store(store);
+        assert_eq!(
+            copied(system_permissions_store_complete_refresh(batch, true)),
+            (0, json!([])),
+        );
+        assert_eq!(
+            store_query(store, json!({"op":"finish","token":1})),
+            (0, json!({"finished":false})),
+        );
+        assert_eq!(
+            store_query(store, json!({"op":"get","permission":permission})),
+            (0, json!({"kind":"supported","value":"unknown"})),
+        );
+        system_permissions_store_free(store);
+    }
+}
+
 #[test]
 fn rejected_completion_retires_owned_claims_without_publishing_or_touching_other_work() {
     let oversized = vec![b'x'; MAX_INPUT_BYTES + 1];

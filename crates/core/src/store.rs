@@ -429,6 +429,22 @@ impl Store {
         Ok(admissions)
     }
 
+    /// Captures the canonical descriptors alongside their reservations for native providers.
+    pub fn admit_all_refreshes_with_permissions(
+        &mut self,
+    ) -> Result<Vec<(u64, Descriptor)>, Error> {
+        Ok(self
+            .admit_all_refreshes()?
+            .into_iter()
+            .map(|admission| {
+                (
+                    admission.token,
+                    self.entries[admission.index].value.permission.clone(),
+                )
+            })
+            .collect())
+    }
+
     fn reserve(&mut self, index: usize, kind: Option<WorkKind>) -> Result<u64, Error> {
         // One sequence across every reservation prevents removal/re-add ABA races.
         let token = self
