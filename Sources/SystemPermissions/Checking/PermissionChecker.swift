@@ -2,6 +2,7 @@
 public struct PermissionChecker: PermissionChecking {
   private let environment: PermissionEnvironment
   public var platform: PermissionPlatform { environment.platform }
+  package var nativeAccess: NativePermissions.Access? { environment.nativeAccess }
 
   /// Creates a checker backed by the given environment.
   public init(environment: PermissionEnvironment) {

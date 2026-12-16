@@ -3,6 +3,31 @@ import SystemPermissionsMacOS
 import XCTest
 
 final class PermissionEnvironmentUnsupportedTests: XCTestCase {
+  @MainActor
+  func testDefaultStorePublishesUnsupportedScopedAndBatchObservations() async throws {
+    let requested = PermissionType.custom(
+      try CustomPermission(
+        identifier: "test.host.requested",
+        capability: .init(
+          supportsStatusCheck: false, supportsRequest: false, systemSettingsURL: nil,
+          requiresRelaunch: false)))
+    let refreshed = PermissionType.custom(
+      try CustomPermission(
+        identifier: "test.host.refreshed",
+        capability: .init(
+          supportsStatusCheck: true, supportsRequest: true, systemSettingsURL: nil,
+          requiresRelaunch: true)))
+    let store = try SystemPermissionsStore(trackedTypes: [requested, refreshed])
+
+    let scoped = try await store.requestAccess(for: requested)
+    XCTAssertEqual(scoped, .unsupported(requested.capability))
+    XCTAssertEqual(store.status(for: refreshed), .supported(.unknown))
+
+    let batch = try await store.refreshAll()
+    XCTAssertEqual(batch[requested], .unsupported(requested.capability))
+    XCTAssertEqual(batch[refreshed], .unsupported(refreshed.capability))
+  }
+
   func testLiveCheckerReturnsUnsupportedForPermissionsWithoutNativeEffects() async throws {
     let custom = try CustomPermission(
       identifier: "com.example.custom",

@@ -281,7 +281,7 @@ The objc2 notice manifest records the registry archive checksums and the upstrea
 revision for each archive. The distributed crates use the terms in
 [the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
 
-The native contract uses ABI 14. Ship the bindings, native library and C header
+The native contract uses ABI 15. Ship the bindings, native library and C header
 from the same revision. C hosts that previously used `preparePermission` can
 omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
@@ -307,6 +307,11 @@ the callback context live until completion and free the owned result passed to
 that callback. The library checks cancellation before starting work and before
 advancing an event posting or notification request to the authorization prompt.
 
+For typed native observations, call `system_permissions_macos_access_result_async`
+with the same input and callback lifetime rules. Its completion owns a Rust
+access result. Free it with `system_permissions_access_result_free`. Use
+`system_permissions_access_result_json` to obtain a JSON projection when needed.
+
 On macOS, send `macosOpenSettings` with `permission` and optional `options` to
 open the admitted destination, or send `macosOpenSettingsApp` directly. Call
 these explicit operations on the main thread. The boolean result reports
@@ -329,14 +334,19 @@ read the stored result in one store call. Separate cleanup still applies when
 the provider throws before completion or Rust rejects the update.
 `admitAllRefreshes` reserves work for all tracked scopes in one call and returns
 their tracking indices and tokens. It skips scopes with pending requests. A
-newer request supersedes earlier work. Swift passes the original token list and
-its matching observations to `system_permissions_store_complete`. Rust retires
-the reservations and returns the changed results in the same transaction. A
-malformed capability becomes an API-unavailable observation for that scope.
-Malformed payloads and batches over the 1 MiB wire limit fail without changing
-stored results and still retire their reservations. A zero-length payload retires
-the tokens without publishing after cancellation or an abandoned provider call.
-Standalone hosts can use this completion path or explicitly finish batches via
+newer request supersedes earlier work. The live Swift store uses
+`system_permissions_store_complete_access` to pass the original token list and
+borrow the matching Rust observations. A null observation array abandons the
+batch and a null item reports API unavailable. The caller retains ownership of
+every observation. Rust retires the reservations and returns the changed results
+in the same transaction.
+
+Injected Swift providers and C hosts with JSON observations use
+`system_permissions_store_complete`. A malformed capability becomes an
+API-unavailable observation for that scope. Malformed payloads and batches over
+the 1 MiB wire limit fail without changing stored results and still retire their
+reservations. A zero-length payload retires the tokens without publishing after
+cancellation or an abandoned provider call. Hosts can also finish batches via
 `system_permissions_store_finish_many`. Stale cleanup cannot retire a newer request.
 Cancellation does not revive earlier tokens or reverse an OS effect. Adapters
 retain native task and thread scheduling.

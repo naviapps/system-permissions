@@ -1,6 +1,7 @@
 //! C ownership and synchronization boundary; native effects never run under this mutex.
 use permissions_core::{
-    Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, Request, Store, decode, parse_store,
+    Descriptor, Error, MAX_INPUT_BYTES, MAX_PERMISSIONS, OperationError, PermissionResult, Request,
+    Store, decode, parse_store,
 };
 use serde::{Serialize, Serializer};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -9,11 +10,12 @@ use std::sync::Mutex;
 mod asynchronous;
 mod platform;
 pub use asynchronous::{
-    SystemPermissionsCancel, SystemPermissionsCompletion, system_permissions_macos_access_async,
+    SystemPermissionsAccessCompletion, SystemPermissionsCancel, SystemPermissionsCompletion,
+    system_permissions_macos_access_async, system_permissions_macos_access_result_async,
 };
 
 /// Native C ABI version.
-pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 14u32;
+pub const SYSTEM_PERMISSIONS_ABI_VERSION: u32 = 15u32;
 
 fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> {
     match decode::<Request>(input) {
@@ -26,6 +28,17 @@ fn dispatch<S: Serializer>(input: &[u8], serializer: S) -> Result<S::Ok, Error> 
 pub struct SystemPermissionsResult {
     status: u32,
     data: Vec<u8>,
+}
+
+pub struct SystemPermissionsAccessResult(PermissionResult);
+
+impl SystemPermissionsAccessResult {
+    unsafe fn borrow<'a>(result: *const Self) -> Result<&'a Self, Error> {
+        if result.is_null() || !result.is_aligned() {
+            return Err(Error::InvalidBuffer);
+        }
+        Ok(unsafe { &*result })
+    }
 }
 
 #[repr(C)]
@@ -49,6 +62,21 @@ impl SystemPermissionsStore {
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Store>, Error> {
         self.state.lock().map_err(|_| Error::StorePoisoned)
+    }
+
+    fn complete(
+        &self,
+        tokens: &[u64],
+        results: Result<Option<Vec<Option<PermissionResult>>>, Error>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut store = self.lock()?;
+        match results {
+            Ok(results) => encode(store.complete_reservations(tokens, results)?),
+            Err(error) => {
+                store.complete_reservations(tokens, None)?;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -220,6 +248,32 @@ pub unsafe extern "C" fn system_permissions_result_free(result: *mut SystemPermi
     }
 }
 
+/// Serializes an access result into an independently owned JSON result.
+///
+/// # Safety
+/// A nonnull access result must be live and allocated by this library throughout
+/// the call. Free the returned JSON result with `system_permissions_result_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn system_permissions_access_result_json(
+    result: *const SystemPermissionsAccessResult,
+) -> *mut SystemPermissionsResult {
+    contained(|| {
+        let result = unsafe { SystemPermissionsAccessResult::borrow(result)? };
+        encode(&result.0)
+    })
+}
+
+/// # Safety
+/// Result is null or exclusively owned, live, allocated by this library and freed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn system_permissions_access_result_free(
+    result: *mut SystemPermissionsAccessResult,
+) {
+    if !result.is_null() && result.is_aligned() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(result) })));
+    }
+}
+
 /// Creates an empty store.
 #[unsafe(no_mangle)]
 pub extern "C" fn system_permissions_store_new() -> *mut SystemPermissionsStore {
@@ -359,15 +413,63 @@ pub unsafe extern "C" fn system_permissions_store_complete(
         } else {
             unsafe { input(data, len) }.and_then(decode).map(Some)
         };
-        let mut store = store.lock()?;
-        match results {
-            Ok(results) => encode(store.complete_reservations(tokens, results)?),
-            Err(error) => {
-                store.complete_reservations(tokens, None)?;
-                Err(error)
-            }
-        }
+        store.complete(tokens, results)
     })
+}
+
+/// Retires the caller's reservations and returns the changed results in tracking order.
+/// Results are borrowed in the same order as tokens. A null results array abandons
+/// the entire batch without publishing, including after task cancellation. A null
+/// item publishes an API-unavailable result for its current reservation. Stale
+/// tokens do nothing. An invalid token list leaves the store unchanged.
+///
+/// # Safety
+/// Store is live throughout the call. Tokens belong to this store and point to count
+/// readable, aligned uint64_t values unless count is zero. A nonnull results array
+/// points to count readable, aligned pointers. Nonnull items are live access results
+/// allocated by this library. The returned JSON result is owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn system_permissions_store_complete_access(
+    store: *mut SystemPermissionsStore,
+    tokens: *const u64,
+    count: usize,
+    results: *const *const SystemPermissionsAccessResult,
+) -> *mut SystemPermissionsResult {
+    contained(|| {
+        let store = unsafe { SystemPermissionsStore::borrow(store)? };
+        let tokens = unsafe { token_input(tokens, count)? };
+        let results = unsafe { access_results_input(results, count) };
+        store.complete(tokens, results)
+    })
+}
+
+unsafe fn access_results_input(
+    results: *const *const SystemPermissionsAccessResult,
+    count: usize,
+) -> Result<Option<Vec<Option<PermissionResult>>>, Error> {
+    if results.is_null() || count == 0 {
+        return Ok(None);
+    }
+    if !results.is_aligned() {
+        return Err(Error::InvalidBuffer);
+    }
+    let results = unsafe { std::slice::from_raw_parts(results, count) };
+    results
+        .iter()
+        .map(|&result| {
+            let result = if result.is_null() {
+                PermissionResult::Failed {
+                    error: OperationError::ApiUnavailable,
+                }
+            } else {
+                unsafe { SystemPermissionsAccessResult::borrow(result)? }
+                    .0
+                    .clone()
+            };
+            Ok(Some(result))
+        })
+        .collect::<Result<_, Error>>()
+        .map(Some)
 }
 
 unsafe fn token_input<'a>(tokens: *const u64, count: usize) -> Result<&'a [u64], Error> {

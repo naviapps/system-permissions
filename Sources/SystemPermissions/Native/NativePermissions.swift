@@ -2,11 +2,28 @@ import CSystemPermissions
 import Foundation
 import os
 
-/// Decodes owned C results. JSON is the shared Rust contract.
+/// Bridges Rust-owned access observations and decodes projected C results.
 package enum NativePermissions {
   package typealias Failure = PermissionContractError
 
-  private typealias AccessResult = PermissionOperationResult<PermissionStatus>
+  package typealias Access =
+    @Sendable (PermissionType, PermissionOptions?, Bool) async -> AccessResult?
+
+  // The native owner is immutable and Rust only borrows it for projection or completion.
+  package final class AccessResult: @unchecked Sendable {
+    fileprivate let owner: OpaquePointer
+
+    fileprivate init(_ owner: OpaquePointer) { self.owner = owner }
+
+    deinit { system_permissions_access_result_free(owner) }
+
+    package func projected() -> PermissionOperationResult<PermissionStatus> {
+      let result: PermissionOperationResult<PermissionStatus>? = try? NativePermissions.decode(
+        system_permissions_access_result_json(owner),
+        as: PermissionOperationResult<PermissionStatus>.self)
+      return result ?? .failed(.apiUnavailable)
+    }
+  }
 
   static func requireABI(_ version: UInt32 = system_permissions_abi_version()) throws {
     guard version == SYSTEM_PERMISSIONS_ABI_VERSION else {
@@ -56,8 +73,8 @@ package enum NativePermissions {
 
   package static func macosAccessAsync(
     _ type: PermissionType, options: PermissionOptions?, request: Bool
-  ) async -> PermissionOperationResult<PermissionStatus> {
-    guard !Task.isCancelled else { return .supported(.unknown) }
+  ) async -> AccessResult? {
+    guard !Task.isCancelled else { return nil }
     let data: Data
     do {
       try requireABI()
@@ -65,21 +82,21 @@ package enum NativePermissions {
       if let options { fields["options"] = options }
       data = try Request(fields: fields).encode()
     } catch {
-      return .failed(.apiUnavailable)
+      return nil
     }
 
     let cancelled = OSAllocatedUnfairLock(initialState: false)
-    let result: AccessResult = await withTaskCancellationHandler {
+    let result: AccessResult? = await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         guard !Task.isCancelled else {
-          continuation.resume(returning: .supported(.unknown))
+          continuation.resume(returning: nil)
           return
         }
         let pending = PendingAccess(cancelled: cancelled, continuation: continuation)
         let owner = Unmanaged.passRetained(pending)
         // Completion may be called inline or on the system framework's callback queue.
         let started = data.withUnsafeBytes { bytes in
-          system_permissions_macos_access_async(
+          system_permissions_macos_access_result_async(
             bytes.bindMemory(to: UInt8.self).baseAddress, data.count, owner.toOpaque(),
             { context in
               guard let context else { return true }
@@ -88,46 +105,34 @@ package enum NativePermissions {
             },
             { context, result in
               guard let context else {
-                system_permissions_result_free(result)
+                system_permissions_access_result_free(result)
                 return
               }
               let pending = Unmanaged<PendingAccess>.fromOpaque(context).takeRetainedValue()
-              pending.continuation.resume(returning: NativePermissions.macosAccessResult(result))
+              pending.continuation.resume(returning: result.map(AccessResult.init))
             })
         }
         if !started {
           owner.release()
-          continuation.resume(returning: .failed(.apiUnavailable))
+          continuation.resume(returning: nil)
         }
       }
     } onCancel: {
       cancelled.withLock { $0 = true }
     }
-    return Task.isCancelled ? .supported(.unknown) : result
+    return Task.isCancelled ? nil : result
   }
 
   private final class PendingAccess {
     let cancelled: OSAllocatedUnfairLock<Bool>
-    let continuation: CheckedContinuation<AccessResult, Never>
+    let continuation: CheckedContinuation<AccessResult?, Never>
 
     init(
-      cancelled: OSAllocatedUnfairLock<Bool>, continuation: CheckedContinuation<AccessResult, Never>
+      cancelled: OSAllocatedUnfairLock<Bool>,
+      continuation: CheckedContinuation<AccessResult?, Never>
     ) {
       self.cancelled = cancelled
       self.continuation = continuation
-    }
-  }
-
-  private static func macosAccessResult(_ result: OpaquePointer?) -> AccessResult {
-    do {
-      return try decode(result, as: AccessResult.self)
-    } catch let failure as Failure
-      where ["invalidOptions", "invalidDescriptor", "invalidTargetApplication", "inputTooLarge"]
-      .contains(failure.code)
-    {
-      return .failed(.invalidOptions)
-    } catch {
-      return .failed(.apiUnavailable)
     }
   }
 
@@ -236,6 +241,27 @@ package final class PermissionState {
       throw error
     }
     return try complete(tokens, data: data)
+  }
+
+  package func completeAccess(
+    _ tokens: [UInt64], observations: [NativePermissions.AccessResult?]?
+  ) throws -> [ResultChange] {
+    if let observations, observations.count != tokens.count {
+      _ = try complete(tokens, data: Data())
+      throw NativePermissions.Failure(code: "invalidResult", message: "Invalid observation count.")
+    }
+    let owners = observations?.map { $0?.owner } ?? []
+    return try withExtendedLifetime(observations) {
+      try owners.withUnsafeBufferPointer { results in
+        try tokens.withUnsafeBufferPointer { claims in
+          try NativePermissions.decode(
+            system_permissions_store_complete_access(
+              owner, claims.baseAddress, claims.count,
+              observations == nil ? nil : results.baseAddress),
+            as: [ResultChange].self)
+        }
+      }
+    }
   }
 
   private func complete(_ tokens: [UInt64], data: Data) throws -> [ResultChange] {

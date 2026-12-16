@@ -166,6 +166,79 @@ fn completion_projects_current_changed_indices_and_abandons_without_publishing()
 }
 
 #[test]
+fn typed_completion_borrows_results_and_preserves_reservation_order() {
+    use permissions_core::Status;
+
+    unsafe {
+        let store = system_permissions_store_new();
+        store_query(
+            store,
+            json!({"op":"track","permissions":[
+                {"id":"microphone"},{"id":"camera"},{"id":"photos"}
+            ]}),
+        );
+        assert_eq!(
+            store_query(store, json!({"op":"admitAllRefreshes"})),
+            (
+                0,
+                json!([{"index":0,"token":1},{"index":1,"token":2},{"index":2,"token":3}])
+            )
+        );
+        let request = json!({"op":"admit","permission":{"id":"camera"},"kind":"request"});
+        assert_eq!(store_query(store, request), (0, json!({"token":4})));
+
+        let granted = Box::into_raw(Box::new(SystemPermissionsAccessResult(
+            PermissionResult::Supported {
+                value: Status::Granted,
+            },
+        )));
+        let denied = Box::into_raw(Box::new(SystemPermissionsAccessResult(
+            PermissionResult::Supported {
+                value: Status::Denied,
+            },
+        )));
+        let complete = |tokens: &[u64], results| {
+            copied(system_permissions_store_complete_access(
+                store,
+                tokens.as_ptr(),
+                tokens.len(),
+                results,
+            ))
+        };
+        let observations = [granted.cast_const(), denied.cast_const(), std::ptr::null()];
+        assert_eq!(
+            complete(&[4, 2, 1], observations.as_ptr()),
+            (
+                0,
+                json!([
+                    {"index":0,"result":{"kind":"failed","error":"apiUnavailable"}},
+                    {"index":1,"result":{"kind":"supported","value":"granted"}}
+                ])
+            )
+        );
+        assert_eq!(complete(&[3], std::ptr::null()), (0, json!([])));
+        assert_eq!(complete(&[3], observations.as_ptr()), (0, json!([])));
+        assert_eq!(
+            store_query(store, json!({"op":"get","permission":{"id":"photos"}})),
+            (0, json!({"kind":"supported","value":"unknown"}))
+        );
+        system_permissions_store_free(store);
+
+        let projected = system_permissions_access_result_json(granted);
+        system_permissions_access_result_free(granted);
+        assert_eq!(
+            copied(projected),
+            (0, json!({"kind":"supported","value":"granted"}))
+        );
+        assert_eq!(
+            copied(system_permissions_access_result_json(denied)),
+            (0, json!({"kind":"supported","value":"denied"}))
+        );
+        system_permissions_access_result_free(denied);
+    }
+}
+
+#[test]
 fn result_owns_a_copy_of_input_and_multiple_results_are_independent() {
     unsafe {
         let first = {

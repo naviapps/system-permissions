@@ -7,6 +7,7 @@ public struct PermissionEnvironment: Sendable {
   /// Platform whose permission metadata describes the injected effects.
   public let platform: PermissionPlatform
 
+  let nativeAccess: NativePermissions.Access?
   private let accessHandler:
     @Sendable (PermissionType, PermissionOptions?, Bool) async
       -> PermissionOperationResult<PermissionStatus>
@@ -40,6 +41,7 @@ public struct PermissionEnvironment: Sendable {
     openURL: @escaping @MainActor @Sendable (URL) -> Bool
   ) {
     self.platform = platform
+    self.nativeAccess = nil
     self.accessHandler = { type, options, request in
       guard !Task.isCancelled else { return .supported(.unknown) }
       var input: [String: any Encodable] = [
@@ -75,15 +77,16 @@ public struct PermissionEnvironment: Sendable {
   /// Native adapters admit and execute the operation in a single call.
   package init(
     platform: PermissionPlatform,
-    nativeAccess:
-      @escaping @Sendable (PermissionType, PermissionOptions?, Bool) async
-      -> PermissionOperationResult<PermissionStatus>,
+    nativeAccess: @escaping NativePermissions.Access,
     nativeSettings:
       @escaping @MainActor @Sendable (PermissionType, PermissionOptions?) throws
       -> PermissionOperationResult<Bool>
   ) {
     self.platform = platform
-    self.accessHandler = nativeAccess
+    self.nativeAccess = nativeAccess
+    self.accessHandler = { type, options, request in
+      await nativeAccess(type, options, request)?.projected() ?? .failed(.apiUnavailable)
+    }
     self.settingsHandler = nativeSettings
   }
 

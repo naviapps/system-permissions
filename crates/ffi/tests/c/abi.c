@@ -39,6 +39,7 @@ struct AsyncObservation {
     bool cancelled;
     unsigned cancellation_checks;
     SystemPermissionsResult *result;
+    SystemPermissionsAccessResult *access_result;
 };
 
 static bool async_cancelled(void *context) {
@@ -51,6 +52,12 @@ static void async_complete(void *context, SystemPermissionsResult *result) {
     struct AsyncObservation *observation = context;
     assert(observation->result == NULL && result != NULL);
     observation->result = result;
+}
+
+static void async_access_complete(void *context, SystemPermissionsAccessResult *result) {
+    struct AsyncObservation *observation = context;
+    assert(observation->access_result == NULL && result != NULL);
+    observation->access_result = result;
 }
 
 static void test_async_macos_access(void) {
@@ -94,9 +101,71 @@ static void test_async_macos_access(void) {
 #endif
 }
 
+static void test_access_result(void) {
+    static const uint8_t malformed[] = "{}";
+    struct AsyncObservation invalid = {0};
+    assert(!system_permissions_macos_access_result_async(
+        malformed, sizeof malformed - 1, &invalid, NULL, async_access_complete));
+    assert(!system_permissions_macos_access_result_async(
+        malformed, sizeof malformed - 1, &invalid, async_cancelled, NULL));
+    assert(invalid.access_result == NULL && invalid.cancellation_checks == 0);
+    assert(system_permissions_macos_access_result_async(
+        malformed, sizeof malformed - 1, &invalid, async_cancelled, async_access_complete));
+    assert(invalid.access_result != NULL && invalid.cancellation_checks == 0);
+    expect(system_permissions_access_result_json(invalid.access_result), 0,
+           "{\"kind\":\"failed\",\"error\":\"apiUnavailable\"}");
+    system_permissions_access_result_free(invalid.access_result);
+
+#ifdef __APPLE__
+    static const uint8_t invalid_target[] =
+        "{\"permission\":{\"id\":\"automation\",\"targetApplication\":\"\"},\"request\":false}";
+    struct AsyncObservation bad_target = {0};
+    assert(system_permissions_macos_access_result_async(
+        invalid_target, sizeof invalid_target - 1, &bad_target, async_cancelled, async_access_complete));
+    expect(system_permissions_access_result_json(bad_target.access_result), 0,
+           "{\"kind\":\"failed\",\"error\":\"invalidOptions\"}");
+    system_permissions_access_result_free(bad_target.access_result);
+#endif
+
+    static const uint8_t request[] = "{\"permission\":{\"id\":\"notifications\"},\"request\":true}";
+    struct AsyncObservation cancelled = {.cancelled = true};
+    assert(system_permissions_macos_access_result_async(
+        request, sizeof request - 1, &cancelled, async_cancelled, async_access_complete));
+    assert(cancelled.access_result != NULL && cancelled.cancellation_checks > 0);
+
+    SystemPermissionsStore *store = system_permissions_store_new();
+    assert(store != NULL);
+    system_permissions_result_free(store_call(
+        store, "{\"op\":\"track\",\"permissions\":[{\"id\":\"notifications\"},{\"id\":\"microphone\"}]}"));
+    expect(store_call(store, "{\"op\":\"admitAllRefreshes\"}"), 0,
+           "[{\"index\":0,\"token\":1},{\"index\":1,\"token\":2}]");
+
+    const uint64_t abandoned[] = {2};
+    expect(system_permissions_store_complete_access(store, abandoned, 1, NULL), 0, "[]");
+    expect(store_call(store, "{\"op\":\"finish\",\"token\":2}"), 0, "{\"finished\":false}");
+    expect(store_call(store,
+                      "{\"op\":\"apply\",\"updates\":[{\"permission\":{\"id\":\"notifications\"},\"token\":1,"
+                      "\"result\":{\"kind\":\"supported\",\"value\":\"denied\"}}],\"cancelled\":false}"),
+           0, "{\"changed\":true,\"accepted\":1}");
+    expect(store_call(store, "{\"op\":\"admitAllRefreshes\"}"), 0,
+           "[{\"index\":0,\"token\":3},{\"index\":1,\"token\":4}]");
+
+    const uint64_t tokens[] = {4, 3};
+    const SystemPermissionsAccessResult *const results[] = {NULL, cancelled.access_result};
+    expect(system_permissions_store_complete_access(store, tokens, 2, results), 0,
+           "[{\"index\":0,\"result\":{\"kind\":\"supported\",\"value\":\"unknown\"}},"
+           "{\"index\":1,\"result\":{\"kind\":\"failed\",\"error\":\"apiUnavailable\"}}]");
+    system_permissions_store_free(store);
+
+    SystemPermissionsResult *projection = system_permissions_access_result_json(cancelled.access_result);
+    system_permissions_access_result_free(cancelled.access_result);
+    expect(projection, 0, "{\"kind\":\"supported\",\"value\":\"unknown\"}");
+}
+
 static void test_contract(void) {
     assert(system_permissions_abi_version() == SYSTEM_PERMISSIONS_ABI_VERSION);
     test_async_macos_access();
+    test_access_result();
     SystemPermissionsResultView absent = system_permissions_result_view(NULL);
     assert(absent.status == 1 && absent.data == NULL && absent.length == 0);
     system_permissions_result_free(NULL);
