@@ -568,10 +568,7 @@ fn notification_options_preserve_all_shared_unsigned_wire_values() {
         raw_value: u64,
     }
 
-    let fixture: Fixture = serde_json::from_str(include_str!(
-        "../../../Tests/SystemPermissionsTests/Fixtures/notification-options.json"
-    ))
-    .unwrap();
+    let fixture: Fixture = serde_json::from_str(include_str!("notification-options.json")).unwrap();
     let notifications = Descriptor::built_in("notifications").unwrap();
     assert_eq!(
         serde_json::to_value(

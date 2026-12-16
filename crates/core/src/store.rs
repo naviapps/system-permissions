@@ -121,6 +121,12 @@ impl ScopedAdmission {
     }
 }
 
+/// A canonical tracked scope with the resolved platform options for native work.
+pub struct ScopedWork<'a> {
+    pub permission: &'a Descriptor,
+    pub options: Options,
+}
+
 impl<'de> Deserialize<'de> for WorkKind {
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         match String::deserialize(decoder)?.as_str() {
@@ -356,20 +362,26 @@ impl Store {
         Ok((admission, permission))
     }
 
-    fn admit_scoped_default(
+    /// Resolves platform defaults and includes the canonical tracked descriptor
+    /// alongside the options when the provider may run.
+    pub fn admit_scoped_default_with_permission(
         &mut self,
         permission: &Descriptor,
         platform: Platform,
         kind: WorkKind,
         cancelled: bool,
-    ) -> Result<(ScopedAdmission, Option<Options>), Error> {
+    ) -> Result<(ScopedAdmission, Option<ScopedWork<'_>>), Error> {
         let descriptor = permission.validate()?;
         let Some(index) = self.validated_index(permission)? else {
             return Ok((ScopedAdmission::Untracked, None));
         };
         let options = default_options_for(&descriptor, platform);
         let admission = self.admit_tracked_scope(index, &options, kind, cancelled)?;
-        Ok((admission, admission.runs_provider().then_some(options)))
+        let work = admission.runs_provider().then_some(ScopedWork {
+            permission: &self.entries[index].value.permission,
+            options,
+        });
+        Ok((admission, work))
     }
 
     fn admit_tracked_scope(
@@ -694,8 +706,13 @@ impl Store {
                     options: Option<Options>,
                 }
 
-                let (admission, options) =
-                    self.admit_scoped_default(&permission, platform, kind, cancelled)?;
+                let (admission, work) = self.admit_scoped_default_with_permission(
+                    &permission,
+                    platform,
+                    kind,
+                    cancelled,
+                )?;
+                let options = work.map(|work| work.options);
                 write_response(serializer, DefaultAdmission { admission, options })
             }
             StoreRequest::AdmitScopedPermission {

@@ -10,7 +10,6 @@ python = "3.15.2"
 ruff = "0.17.6"
 dprint = "0.65.0"
 jactionlint = "2.6.0"
-swiftlint = { version = "0.65.1", os = ["macos"] }
 uv = "0.13.10"
 "cargo:cbindgen" = "0.29.4"
 "github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
@@ -46,19 +45,9 @@ run = [
   { task = "sdk-tooling", args = ["check-binding", "c"] },
 ]
 
-[tasks.test]
-description = "Run Swift tests with warnings treated as errors"
-depends = ["prepare-native"]
-run = "swift test -Xswiftc -warnings-as-errors"
-
-[tasks.test-consumer]
-description = "Build and run an independent Swift consumer"
-depends = ["prepare-native"]
-run = [{ task = "sdk-tooling", args = ["swift-consumer"] }]
-
 [tasks.check]
 description = "Run all macOS contributor checks"
-depends = ["check-source", "check-bindings", "test", "test-consumer"]
+depends = ["check-source", "check-bindings"]
 
 [tasks.check-distribution]
 description = "Run the macOS distribution plan, including independent Rust and C clients"

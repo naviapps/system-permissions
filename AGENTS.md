@@ -7,10 +7,10 @@ Use Git on main and GitHub-hosted CI without private dependency credentials. Pre
 Use Git commit revisions for SDK development. Create version tags and releases
 only when explicitly requested for distribution.
 
-Package.swift, Cargo.toml, sdk-tooling.toml, the Rust C ABI and native provenance
-own package and build contracts. Keep bindings, tests and README aligned.
-Use `mise run prepare-native` to generate the local macOS framework
-before direct SwiftPM builds. Contributor and distribution checks prepare it.
+Cargo.toml, sdk-tooling.toml, the Rust C ABI and native provenance own package
+and build contracts. Keep Rust and C fixtures, generated headers and README
+aligned. Use `mise run prepare-native` to generate the local macOS framework
+for C consumers. Contributor and distribution checks prepare it.
 
 Use injected effects for permission requests and Settings navigation. Limit live
 checks to nonprompting observations in owned isolated fixtures and preserve grants.

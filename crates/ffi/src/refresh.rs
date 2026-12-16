@@ -1,27 +1,26 @@
-//! Coordinates a passive macOS refresh without committing on a framework queue.
+//! C ownership for the native refresh batch.
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex};
 
-use permissions_core::{Descriptor, Error, OperationError, PermissionResult};
+use permissions_core::Error;
 
 use super::{SystemPermissionsCancel, SystemPermissionsResult, SystemPermissionsStore, contained};
 
-const UNAVAILABLE: PermissionResult = PermissionResult::Failed {
-    error: OperationError::ApiUnavailable,
-};
+#[cfg(target_os = "macos")]
+use system_permissions_macos::{MacosStore, RefreshBatch};
+
+#[cfg(not(target_os = "macos"))]
+struct RefreshBatch {
+    store: SystemPermissionsStore,
+    tokens: Vec<u64>,
+}
 
 pub struct SystemPermissionsRefreshBatch(Result<RefreshBatch, Error>);
 
 pub type SystemPermissionsRefreshCompletion =
     Option<unsafe extern "C" fn(context: *mut c_void, batch: *mut SystemPermissionsRefreshBatch)>;
 
-struct RefreshBatch {
-    store: SystemPermissionsStore,
-    tokens: Vec<u64>,
-    observations: Vec<Option<PermissionResult>>,
-}
-
+#[derive(Clone, Copy)]
 struct Callbacks {
     context: *mut c_void,
     cancelled: unsafe extern "C" fn(*mut c_void) -> bool,
@@ -29,7 +28,7 @@ struct Callbacks {
 }
 
 // SAFETY: The caller supplies callbacks and context that can move across queues.
-// The PendingRefresh mutex serializes cancellation queries on the shared context.
+// The native runtime serializes cancellation queries before entering completion.
 unsafe impl Send for Callbacks {}
 
 impl Callbacks {
@@ -42,34 +41,6 @@ impl Callbacks {
         let owner = Box::into_raw(Box::new(SystemPermissionsRefreshBatch(batch)));
         // SAFETY: The caller takes ownership of the batch and can now release the context.
         unsafe { (self.complete)(self.context, owner) }
-    }
-}
-
-struct PendingRefresh(Mutex<Option<(Callbacks, RefreshBatch)>>);
-
-impl PendingRefresh {
-    fn cancelled(&self) -> bool {
-        let work = self.0.lock().expect("refresh lock");
-        work.as_ref().expect("pending refresh").0.cancelled()
-    }
-
-    fn observed(&self, position: usize, result: PermissionResult) {
-        let mut work = self.0.lock().expect("refresh lock");
-        work.as_mut().expect("pending refresh").1.observations[position] = Some(result);
-    }
-}
-
-impl Drop for PendingRefresh {
-    fn drop(&mut self) {
-        // Each dispatched scope retains an Arc until its callback is used or
-        // discarded. Default observations cover a missing framework result.
-        let work = self
-            .0
-            .get_mut()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if let Some((callbacks, batch)) = work.take() {
-            callbacks.finish(Ok(batch));
-        }
     }
 }
 
@@ -103,68 +74,42 @@ pub unsafe extern "C" fn system_permissions_macos_store_refresh_all_async(
         cancelled,
         complete,
     };
-    let work = catch_unwind(AssertUnwindSafe(|| {
-        let store = unsafe { SystemPermissionsStore::borrow(store)? }.clone();
-        let (tokens, permissions): (Vec<_>, Vec<_>) = if callbacks.cancelled() {
-            (Vec::new(), Vec::new())
-        } else {
-            store
-                .lock()?
-                .admit_all_refreshes_with_permissions()?
-                .into_iter()
-                .unzip()
-        };
-        let observations = vec![Some(UNAVAILABLE); tokens.len()];
-        Ok((
-            RefreshBatch {
-                store,
-                tokens,
-                observations,
-            },
-            permissions,
-        ))
+    let store = catch_unwind(AssertUnwindSafe(|| {
+        unsafe { SystemPermissionsStore::borrow(store) }.cloned()
     }))
     .unwrap_or(Err(Error::Panic));
-    match work {
-        Ok((batch, permissions)) => {
-            let pending = Arc::new(PendingRefresh(Mutex::new(Some((callbacks, batch)))));
-            for (position, permission) in permissions.into_iter().enumerate() {
-                if pending.cancelled() {
-                    break;
-                }
-                let pending = Arc::clone(&pending);
-                let _ = catch_unwind(AssertUnwindSafe(|| observe(permission, position, pending)));
-            }
-        }
+    match store {
+        Ok(store) => refresh_all(store, callbacks),
         Err(error) => callbacks.finish(Err(error)),
     }
     true
 }
 
 #[cfg(target_os = "macos")]
-fn observe(permission: Descriptor, position: usize, pending: Arc<PendingRefresh>) {
-    use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-
-    let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
-        DispatchQoS::Default,
-    ));
-    queue.exec_async(move || {
-        let completion = Arc::clone(&pending);
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            system_permissions_macos::access_async(
-                &permission,
-                None,
-                false,
-                move || pending.cancelled(),
-                move |result| completion.observed(position, result),
-            )
-        }));
-    });
+fn refresh_all(store: SystemPermissionsStore, callbacks: Callbacks) {
+    MacosStore::from_state(store.state).refresh_all(
+        move || callbacks.cancelled(),
+        move |batch| callbacks.finish(batch),
+    );
 }
 
 #[cfg(not(target_os = "macos"))]
-fn observe(_: Descriptor, position: usize, pending: Arc<PendingRefresh>) {
-    pending.observed(position, UNAVAILABLE);
+fn refresh_all(store: SystemPermissionsStore, callbacks: Callbacks) {
+    let batch = catch_unwind(AssertUnwindSafe(|| {
+        let tokens = if callbacks.cancelled() {
+            Vec::new()
+        } else {
+            store
+                .lock()?
+                .admit_all_refreshes()?
+                .into_iter()
+                .map(|admission| admission.token)
+                .collect()
+        };
+        Ok(RefreshBatch { store, tokens })
+    }))
+    .unwrap_or(Err(Error::Panic));
+    callbacks.finish(batch);
 }
 
 /// Consumes an owned refresh batch and returns changed positions in tracking
@@ -184,11 +129,37 @@ pub unsafe extern "C" fn system_permissions_store_complete_refresh(
         if batch.is_null() || !batch.is_aligned() {
             return Err(Error::InvalidBuffer);
         }
-        let RefreshBatch {
-            store,
-            tokens,
-            observations,
-        } = unsafe { Box::from_raw(batch) }.0?;
-        store.complete(&tokens, Ok((!cancelled).then_some(observations)))
+        let batch = unsafe { Box::from_raw(batch) }.0?;
+        complete_refresh(batch, cancelled)
     })
+}
+
+#[cfg(target_os = "macos")]
+fn complete_refresh(batch: RefreshBatch, cancelled: bool) -> Result<Vec<u8>, Error> {
+    use permissions_core::ResultChange;
+
+    let changes = batch.complete(cancelled)?;
+    let reply: Vec<_> = changes
+        .iter()
+        .map(|change| ResultChange {
+            index: change.index,
+            result: &change.result,
+        })
+        .collect();
+    super::encode(reply)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn complete_refresh(batch: RefreshBatch, cancelled: bool) -> Result<Vec<u8>, Error> {
+    use permissions_core::{OperationError, PermissionResult};
+
+    let observations = (!cancelled).then(|| {
+        vec![
+            Some(PermissionResult::Failed {
+                error: OperationError::ApiUnavailable,
+            });
+            batch.tokens.len()
+        ]
+    });
+    batch.store.complete(&batch.tokens, Ok(observations))
 }

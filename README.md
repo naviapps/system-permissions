@@ -1,10 +1,10 @@
 # SystemPermissions
 
-System permission contracts and native integrations for Rust, Swift and C.
+System permission contracts and native integrations for Rust and C.
 Hosts own product requirements, explanations, prompt timing and recovery UI.
 
-Start with [Swift](#swift), [Rust and C](#rust-and-c) or
-[Windows privacy](#windows-privacy).
+Start with [Rust](#rust), the [C ABI](#c-abi), [macOS permissions](#macos-permissions)
+or [Windows privacy](#windows-privacy).
 
 ## Layout
 
@@ -12,7 +12,6 @@ Start with [Swift](#swift), [Rust and C](#rust-and-c) or
 | ----------------------------------------------- | -------------------------------------------------------- |
 | `crates/`                                       | Rust implementation and C ABI definitions                |
 | `crates/ffi/tests/c/`                           | C ABI tests                                              |
-| `Sources/`, `Tests/`                            | Swift bindings and tests                                 |
 | `Artifacts/`, `ThirdParty/`, `sdk-tooling.toml` | Generated framework, upstream notices and build settings |
 | `fixtures/consumers/`                           | Independent package consumers                            |
 | `distribution/`                                 | Native acceptance drivers                                |
@@ -36,31 +35,32 @@ access, opens Settings, changes security policy, elevates the process or install
 helpers. Cancellation cannot dismiss an OS dialog or reverse a permission change.
 Started work still supersedes older tokens even when later cancelled. Cancellation
 observed before state application publishes no result; once synchronous application
-starts, its committed outcome is retained. Swift awaits an uncooperative provider.
-Direct Swift `PermissionChecker` status and request calls return
-`.supported(.unknown)` when cancellation is observed before or after the provider
-call. This discards the provider's observation without implying denial or
-reversing an OS permission change.
+starts, its committed outcome is retained. Cancellation of direct asynchronous
+access discards the observation and reports `Status::Unknown` when observed
+before or after the native call.
+
+## macOS permissions
 
 Apple Events permission is scoped to a target application identifier. There is no
-global granted Automation state. `PermissionType.builtIn` lists the domains that do
-not require a target; construct `.automation(targetApplication:)` explicitly.
-On macOS, a passive Automation check returns `.supported(.unknown)` when the
-target is not running. It does not launch the target or prompt. An explicit
-request for a stopped target still returns `.failed(.apiUnavailable)`.
+global granted Automation state. Set `target_application` on the `automation`
+descriptor. A passive Automation check of a stopped target returns
+`Status::Unknown` without launching the target or prompting. An explicit request
+for a stopped target returns `OperationError::ApiUnavailable`.
 
 The `system-permissions-macos` crate owns synchronous status checks for
 Accessibility, Automation, Input Monitoring, event posting, Screen Recording,
 camera, microphone, contacts, calendars, reminders, photos and speech recognition.
-The live Swift adapter awaits Rust's permission operations and passes through
-task cancellation. Rust admits operations and selects defaults. Notification
-requests read the existing authorization and reobserve after successful completion.
-Event posting requests check the existing grant and cancellation on the main
-queue before prompting. An observation uses `request: false`. Schedule
-Automation calls off the main thread. The macOS Rust adapter opens Settings on
-the main thread. Event posting opens the app without selecting a pane, and
-`PermissionChecker.openSystemSettingsApp()` offers that destination to hosts
-independently. Event-posting permission is unsupported on Windows.
+Pass `false` as the request argument for passive observations. Make Automation
+calls off the main thread. Native notification operations require an app-bundle
+process. A command-line process receives `OperationError::ApiUnavailable`. Notification
+requests read the existing authorization and reobserve after successful completion,
+including `Status::Provisional` when applicable. Event posting requests check for
+an existing grant and cancellation on the main queue before prompting.
+Usage descriptions remain the host's Info.plist responsibility.
+
+Explicitly call `open_settings` or `open_settings_app` on the main thread.
+Opening Settings for event posting launches the app without selecting a pane.
+Event-posting permission is unsupported on Windows.
 Treat these statuses as process-wide observations and handle failures for each
 target operation.
 The macOS 27.3 beta can list app-control utilities under
@@ -104,17 +104,17 @@ thread outside the store lock.
 
 ## Notification option wire contract
 
-`notificationOptions` is an unsigned 64-bit JSON integer shared by Swift, Rust
-and C. Each name represents an SDK-defined wire bit.
+`notificationOptions` is an unsigned 64-bit JSON integer shared by Rust and C.
+Each name represents an SDK-defined wire bit.
 
-| Swift option                      | Wire bit |
-| --------------------------------- | -------- |
-| `alert`                           | 1        |
-| `badge`                           | 2        |
-| `sound`                           | 4        |
-| `criticalAlert`                   | 8        |
-| `provisional`                     | 16       |
-| `providesAppNotificationSettings` | 32       |
+| Option                             | Wire bit |
+| ---------------------------------- | -------- |
+| Alert                              | 1        |
+| Badge                              | 2        |
+| Sound                              | 4        |
+| Critical alert                     | 8        |
+| Provisional                        | 16       |
+| Provides app notification settings | 32       |
 
 Combine named values with bitwise OR; alert plus sound is `5`. Raw values retain
 all 64 bits, including unknown bits, through validation and serialization. Unknown
@@ -126,156 +126,58 @@ Raw masks carry neither version nor origin. Hosts migrating a saved native mask
 must translate it only when its original meaning is known. `CarPlay`,
 `Announcement` and `TimeSensitive` have no named wire bits.
 
-## Swift
+## Rust
 
-On macOS 26 or later, use Xcode with Swift 6.3 or later and mise 2026.10.15 or
-later. Check out the published SDK revision in a `system-permissions` directory.
-Review `mise.toml` and prepare the universal `CSystemPermissions.xcframework`
-from that checkout:
+The `system-permissions` crate has no OS side effects. The macOS and Windows
+crates provide native operations for their platforms. Use the complete published
+SDK revision for each dependency and include the native crates you need.
 
-```sh
-mise trust mise.toml
-mise install
-mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
-mise exec -- cargo fetch --locked
-mise run prepare-native
+```toml
+[dependencies]
+system-permissions = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+system-permissions-macos = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+system-permissions-windows = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
 ```
 
-In a sibling `PermissionHost` directory, create `Package.swift` and select
-`SystemPermissions`, `SystemPermissionsMacOS` or both:
-
-```swift
-// swift-tools-version: 6.3
-import PackageDescription
-
-let package = Package(
-  name: "PermissionHost",
-  platforms: [.macOS(.v26)],
-  dependencies: [
-    .package(path: "../system-permissions"),
-  ],
-  targets: [
-    .executableTarget(
-      name: "PermissionHost",
-      dependencies: [
-        .product(name: "SystemPermissions", package: "system-permissions"),
-        .product(name: "SystemPermissionsMacOS", package: "system-permissions"),
-      ]),
-  ]
-)
+```rust
+let permission = system_permissions::Descriptor::built_in("screen_recording")?;
+let status = system_permissions_macos::access(&permission, None, false)?;
 ```
 
-```swift
-import SystemPermissions
-import SystemPermissionsMacOS
+Use `system_permissions_macos::access_live` for a direct operation with
+cancellation and completion callbacks. For tracked state, use
+`system_permissions_macos::MacosStore`. `track` validates and deduplicates the
+permissions in first-occurrence order and preserves retained results. New scopes
+start at `Status::Unknown`. Read the current result with `get`.
 
-let checker = PermissionChecker()
-let status = await checker.status(for: .screenRecording)
-let target = PermissionType.automation(targetApplication: "com.example.editor")
-let automationStatus = await checker.status(for: target)
+`refresh_all` reserves passive observations and skips scopes with a pending
+request. `access_scoped` reserves one refresh or request. Pass `None` for platform
+defaults. `Options::Photos` with `PhotoAccessLevel::AddOnly` addresses an isolated
+scope and leaves stored Photos read/write state and pending work intact. A newer
+operation supersedes earlier work in the same stored scope.
 
-// Invoke only after the host decides that a user-initiated request is appropriate.
-let requested = await checker.requestAccess(for: target)
+Callbacks can run inline or on a native queue. Move the returned batch to the
+queue that owns publication and call `complete(cancelled)` to commit current
+observations and obtain the changes in tracking order. Cancellation or dropping
+the batch retires its reservations without publishing. Callbacks must return
+promptly. Use the current cancellation state immediately before committing.
+
+Use `system_permissions_macos::missing_usage_descriptions` to audit the raw
+Info.plist. Pass the permission descriptor, optional options and bundle. The
+audit reports absent, non-string, empty and whitespace-only values in metadata
+order. Invalid descriptors or options return a contract error.
+
+```rust
+let photos = system_permissions::Descriptor::built_in("photos")?;
+let bundle = objc2_foundation::NSBundle::mainBundle();
+let missing = system_permissions_macos::missing_usage_descriptions(&photos, None, &bundle)?;
 ```
 
-A `PermissionEnvironment` injects status, request and Settings effects for tests or
-host-specific providers. The closure initializer uses macOS metadata by default.
-An explicit `platform: .windows` selects Rust's Windows capability, default
-options and Settings destinations for a host-supplied backend. The distributed
-Swift package includes live effects for macOS. Validate capability and result
-information instead of assuming that every domain has a reliable public status
-API. Native notification operations require an app-bundle process. Command-line
-processes return an API unavailable result. Usage descriptions remain the host's
-Info.plist responsibility.
-After a macOS notification request completes, the result reflects the app's current
-authorization settings, including `provisional` authorization.
-
-`PermissionStatusObserver` requires only `PermissionStatusChecking`.
-A custom status provider implements
-`status(for:options:)` without request or Settings methods. The protocol provides
-`status(for:)` using Rust's default options for the checker's platform. When no
-options are supplied, polling calls `status(for:)` and `PermissionChecker` selects
-the defaults in the same Rust admission used for direct access. Explicit options
-reach the provider as supplied. Custom status providers default to macOS and can
-specify a `platform`. Status checks must never prompt or open Settings. `PermissionChecking` inherits this capability
-and adds explicit request and Settings operations, so `PermissionChecker`
-supports both observation and interactive workflows.
-
-For an explicit Settings action, use `try await checker.openSystemSettings(for: .camera)`
-for the platform defaults. Custom `PermissionChecking` conformers implement
-`openSystemSettings(for:options:) async throws`, which callers can also use to
-pass explicit options. `PermissionChecker` resolves and validates the destination
-in one Rust admission before opening it. It returns
-`.failed(.invalidOptions)` for incompatible options, `.unsupported` when the
-platform has no destination, and `.supported(true)` when the effect opens it.
-Contract failures and task cancellation throw. Cancellation observed before
-dispatch prevents the effect. Cancellation after dispatch can discard the
-acknowledgement. A launch acknowledgement conveys only whether Settings opened.
-
-`PermissionType.metadata(on:options:)` returns the platform's capabilities and
-required Info.plist usage-description keys. `UsageDescriptionKey(rawValue:)`
-validates host-defined keys through Rust. Keys encode as JSON strings with their
-exact spelling. Custom permission metadata removes exact duplicates in
-first-occurrence order. A capability exposes
-its Settings destination as `systemSettingsURL` and its exact string for encoding
-and equality as `systemSettingsURLString`.
-Use `PermissionType.decodeJSON(_:)` for external UTF-8 JSON to validate the original
-object, including duplicate keys and nested object shapes. Its `Codable`
-conformance supports embedding permission descriptors in host serialization.
-
-`updates` and `throwingUpdates` emit initial and repeated status samples. The
-buffer retains the newest samples up to the number of unique permissions. A
-slow consumer can miss samples. Hosts can compare delivered samples by permission
-when they need to react to a change.
-
-```swift
-func statusUpdates(
-  using checker: any PermissionStatusChecking
-) -> AsyncThrowingStream<PermissionStatusObserver.Update, any Error> {
-  PermissionStatusObserver.throwingUpdates(for: [.accessibility], using: checker)
-}
-```
-
-Observation cancellation stops subsequent checks and discards an outstanding
-check's result. An uncooperative status provider may finish that check before the
-producer releases it.
-
-Rust validates the descriptor list and deduplicates it in first-occurrence
-order. Supported statuses and failures use typed values. Rust validates
-capabilities in unsupported samples. The stream publishes observations
-independently of the permission store. A rejected result stops polling after
-buffered valid samples are delivered. `throwingUpdates` then reports the
-`PermissionContractError`, while `updates` finishes normally. Supported,
-unsupported and failed OS observations are sample values in both streams.
-
-```swift
-@MainActor
-func makeStore() throws -> SystemPermissionsStore {
-  try SystemPermissionsStore(trackedTypes: [.accessibility, .screenRecording])
-}
-```
-
-The observable dictionary is a projection of Rust state. A cancelled batch commits
-none of its updates. Refreshes skip permissions with a pending explicit request for
-their stored scope and return the last stored values for those entries. A batch still
-refreshes other permissions. Among operations that start for the same permission,
-the newer operation supersedes the older one. Refresh and request methods throw
-`PermissionContractError` for native contract failures, including an oversized
-atomic batch. Such failures preserve all previous states and are distinct from an
-unchanged update or an OS denial. Handle the error explicitly; a subsequent
-single-permission refresh can still succeed. Invalid descriptors and conflicting
-metadata fail construction before any OS operation. Explicitly select tracked types
-and call `refreshAll()` before using current status; initial results are supported/unknown.
-
-The store reports Photos read/write status through `status(for:)` and
-`allowsAccess(_:)`. Pass `.photos(.addOnly)` to `refresh(_:options:)` or
-`requestAccess(for:options:)` for a separate result that leaves read/write
-status and pending work intact. A cancelled add-only operation returns unknown.
-Use `refresh(.photos)` for a read/write observation. Options that do not apply to
-the permission return `.failed(.invalidOptions)` before invoking the checker or
-changing tracked results or ordering.
-
-## Rust and C
+## C ABI
 
 The objc2 notice manifest records the registry archive checksums and the upstream
 revision for each archive. The distributed crates use the terms in
@@ -287,25 +189,12 @@ omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
 descriptor and both platform decisions in one response. Use
 `system_permissions_result_view` to borrow the status, bytes and length together.
 
-The `system-permissions` Rust crate has no OS side effects. The macOS and Windows
-crates provide native operations for their platforms. The [Rust FFI](crates/ffi/src/lib.rs) defines
-the operation and memory contracts published in `system_permissions.h`.
+The [Rust FFI](crates/ffi/src/lib.rs) defines the operation and memory contracts
+published in `system_permissions.h`.
 Results own their bytes; copy borrowed views before releasing the result. Store
 calls serialize state access and do not call host code while holding a lock.
 Read JSON object members by name. Freeing a store requires exclusive ownership
 and no concurrent callers.
-
-Use `system_permissions_macos::missing_usage_descriptions` in place of the
-former Swift `missingUsageDescriptions(in:options:)` helper. Pass the bundle,
-permission descriptor and optional permission options. The audit reports absent,
-non-string, empty and whitespace-only values from the raw Info.plist in metadata
-order. Invalid descriptors or options return a contract error.
-
-```rust
-let photos = system_permissions::Descriptor::built_in("photos")?;
-let bundle = objc2_foundation::NSBundle::mainBundle();
-let missing = system_permissions_macos::missing_usage_descriptions(&photos, None, &bundle)?;
-```
 
 Call `system_permissions_macos_access_async` with a JSON object containing
 `permission`, optional `options` and a boolean `request`. Pass `request: false`
@@ -346,8 +235,7 @@ read the stored result in one store call. Separate cleanup still applies when
 the provider throws before completion or Rust rejects the update.
 `admitAllRefreshes` reserves work for all tracked scopes in one call and returns
 their tracking indices and tokens. It skips scopes with pending requests. A
-newer request supersedes earlier work. The live Swift store batches native
-status checks through `system_permissions_macos_store_refresh_all_async`, which
+newer request supersedes earlier work. `system_permissions_macos_store_refresh_all_async`
 reserves scopes and collects observations in Rust. Pass its owned batch to
 `system_permissions_store_complete_refresh` exactly once on the publication
 queue. It retires reservations and returns the changed results in one transaction.
@@ -358,10 +246,10 @@ borrows Rust results in token order. A null observation array abandons the batch
 and a null item reports API unavailable. The caller retains ownership of every
 observation.
 
-Injected Swift providers and C hosts with JSON observations use
-`system_permissions_store_complete`. A malformed capability becomes an
-API-unavailable observation for that scope. Malformed payloads and batches over
-the 1 MiB wire limit fail without changing stored results and still retire their
+Use `system_permissions_store_complete` for JSON observations supplied by the
+host. A malformed capability becomes an API-unavailable observation for that
+scope. Malformed payloads and batches over the 1 MiB wire limit fail without
+changing stored results and still retire their
 reservations. A zero-length payload retires the tokens without publishing after
 cancellation or an abandoned provider call. Hosts can also finish batches via
 `system_permissions_store_finish_many`. Stale cleanup cannot retire a newer request.
@@ -374,15 +262,7 @@ An applied token remains reusable until superseded, removed or explicitly finish
 Use one store's tokens only with that same store. Independent checkers and status
 observers do not participate in a store's admission lifecycle.
 
-For a separate Rust application, replace `<FULL_PUBLISHED_COMMIT_SHA>` with the
-complete published SDK revision:
-
-```toml
-[dependencies]
-system-permissions = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
-```
-
-On macOS 26 or later, [prepare the framework](#swift) at the selected revision.
+On macOS 26 or later, [prepare the framework](#macos-setup) at the selected revision.
 Install `CSystemPermissions.framework` from the universal slice of
 `Artifacts/CSystemPermissions.xcframework` with its retained notices. Include
 `<CSystemPermissions/system_permissions.h>` and link with
@@ -397,17 +277,27 @@ Run the check for the part you are changing from the repository root.
 | Check                        | Command                              | Requirements                                                      |
 | ---------------------------- | ------------------------------------ | ----------------------------------------------------------------- |
 | Rust source checks           | `mise run --skip-tools check-source` | Pinned [Rust](rust-toolchain.toml) and fetched Cargo dependencies |
-| Lint and native C ABI        | `mise run check-bindings`            | macOS 26+ and pinned [developer tools](#swift)                    |
-| Swift source tests           | `mise run test`                      | macOS 26+ and pinned [developer tools](#swift)                    |
-| Full macOS contributor check | `mise run check`                     | macOS 26+ and pinned [developer tools](#swift)                    |
+| Lint and native C ABI        | `mise run check-bindings`            | macOS 26+ and pinned [developer tools](#macos-setup)              |
+| Full macOS contributor check | `mise run check`                     | macOS 26+ and pinned [developer tools](#macos-setup)              |
 
-The [macOS setup](#swift) installs the pinned tools and fetches locked dependencies.
 For Rust changes, run `cargo fetch --locked` followed by
 `mise run --skip-tools check-source` for rustfmt, Clippy and workspace tests.
-`mise run check` runs the Rust source checks and prepares the framework for lint,
-Swift tests with synthetic effects, the standalone Swift consumer and the native
-C fixture. Run `mise run sdk-tooling -- quality check` or
+`mise run check` runs the Rust source checks, source lint and native C fixture.
+Run `mise run sdk-tooling -- quality check` or
 `mise run sdk-tooling -- quality format` for source maintenance.
+
+### macOS setup
+
+On macOS 26 or later with Xcode and mise 2026.10.15 or later, check out the
+selected SDK revision, review `mise.toml`, and install the pinned tools.
+
+```sh
+mise trust mise.toml
+mise install
+mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
+mise exec -- cargo fetch --locked
+mise run prepare-native
+```
 
 `mise run prepare-native` generates or reuses the
 verified framework and receipt under `Artifacts/`. [`sdk-tooling.toml`](sdk-tooling.toml)
@@ -468,21 +358,6 @@ grants and Settings unchanged.
 
 #### Standalone consumers
 
-`mise run test-consumer` builds and runs `fixtures/consumers/swift/` against a disposable
-SDK containing only `Package.swift`, `Sources`, `Artifacts` and `ThirdParty`.
-It imports both public products, loads native metadata and descriptor validation,
-round-trips a full-width notification mask and validates Settings navigation
-with a fake effect. It reads a status update from the observer and projects
-injected success and API-failure results through `SystemPermissionsStore`.
-Invalid options and an invalid Automation target must fail before provider
-dispatch. Every checker uses injected effects, so the fixture runs without live
-permission queries, access requests or Settings operations.
-The consumer check isolates SwiftPM configuration, caches and build output. Its
-disposable SDK uses the prepared framework. Run
-`mise run sdk-tooling -- swift-consumer --distribution` for the full dependency graph
-check. `--git-config` and `--mirror-config` select explicit dependency settings
-for that mode.
-
 After `mise run prepare-native`, run `mise run sdk-tooling -- rust-c-consumers`
 for the independent Rust Git and installed C clients on macOS with the pinned toolchain available from the
 temporary consumer directory. Both exercise notification options and rejection
@@ -502,14 +377,11 @@ mise run sdk-tooling -- rust-c-consumers \
   --evidence /path/to/new/installed-consumers.json
 ```
 
-Default Swift tests use injected providers for requests and Settings opening. Live
-smoke tests only query nonprompting status. GitHub Actions runs the same strict
-Swift tests and standalone Swift consumer on macOS 26 and 27 after preparing the
-framework from source. The public Windows x64 source job runs Rust tests. The
-SDK Tooling distribution jobs verify native
+GitHub Actions runs Rust source checks and the C ABI fixture on macOS 26 and 27
+and Rust tests on Windows x64. The SDK Tooling distribution jobs verify native
 artifacts and independent consumers. Use injected effects for requests and
-Settings navigation. Run live status checks and Windows ARM64 emulation in an
-owned isolated worker.
+Settings navigation. Run live passive status checks and Windows ARM64 emulation
+in an owned isolated worker.
 
 ## License
 

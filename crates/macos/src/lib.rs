@@ -26,7 +26,11 @@ use permissions_core::{
 
 mod asynchronous;
 mod authorization;
+mod store;
 pub use asynchronous::access_async;
+pub use store::{
+    MacosStore, RefreshBatch, ScopedBatch, ScopedCompletion, StoreChange, access_live,
+};
 
 const API_UNAVAILABLE: PermissionResult = PermissionResult::Failed {
     error: OperationError::ApiUnavailable,
