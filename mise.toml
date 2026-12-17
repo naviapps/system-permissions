@@ -11,7 +11,6 @@ ruff = "0.17.6"
 dprint = "0.65.0"
 jactionlint = "2.6.0"
 uv = "0.13.10"
-"cargo:cbindgen" = "0.29.4"
 "github:bnjbvr/cargo-machete" = { version = "0.10.1", platforms.windows-arm64.asset_pattern = "*-x86_64-pc-windows-msvc.tar.gz" }
 
 [tasks.sdk-tooling]
@@ -33,22 +32,14 @@ run = [
   "cargo test --workspace --locked --offline",
 ]
 
-[tasks.prepare-native]
-description = "Prepare the source-matched macOS framework"
-run = [{ task = "sdk-tooling", args = ["xcframework", "--ensure"] }]
-
-[tasks.check-bindings]
-description = "Lint the SDK and run its C ABI fixture"
-depends = ["prepare-native"]
-run = [
-  { task = "sdk-tooling", args = ["quality", "check"] },
-  { task = "sdk-tooling", args = ["check-binding", "c"] },
-]
+[tasks.check-quality]
+description = "Check source formatting, dependencies and workflows"
+run = [{ task = "sdk-tooling", args = ["quality", "check"] }]
 
 [tasks.check]
-description = "Run all macOS contributor checks"
-depends = ["check-source", "check-bindings"]
+description = "Run Rust source checks and shared linting"
+depends = ["check-source", "check-quality"]
 
 [tasks.check-distribution]
-description = "Run the macOS distribution plan, including independent Rust and C clients"
+description = "Run the macOS distribution plan for the independent Rust client"
 run = [{ task = "sdk-tooling", args = ["distribution", "check", "--platform", "macos"] }]

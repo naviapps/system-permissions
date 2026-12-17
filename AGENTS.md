@@ -7,10 +7,9 @@ Use Git on main and GitHub-hosted CI without private dependency credentials. Pre
 Use Git commit revisions for SDK development. Create version tags and releases
 only when explicitly requested for distribution.
 
-Cargo.toml, sdk-tooling.toml, the Rust C ABI and native provenance own package
-and build contracts. Keep Rust and C fixtures, generated headers and README
-aligned. Use `mise run prepare-native` to generate the local macOS framework
-for C consumers. Contributor and distribution checks prepare it.
+Cargo.toml and sdk-tooling.toml own package and verification contracts. Keep the
+Rust API, fixtures and README aligned. Keep the original license and registry
+notices in ThirdParty for SDK redistribution.
 
 Use injected effects for permission requests and Settings navigation. Limit live
 checks to nonprompting observations in owned isolated fixtures and preserve grants.

@@ -292,17 +292,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "system-permissions-ffi"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "system-permissions",
- "system-permissions-macos",
- "system-permissions-windows",
-]
-
-[[package]]
 name = "system-permissions-macos"
 version = "0.1.0"
 dependencies = [

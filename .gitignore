@@ -1,11 +1,4 @@
-/.swiftlint/RemoteConfigCache/
 /target/
-/.build/
 /.native-build/
-/Artifacts/
-/.swiftpm/
-/build/
-/crates/ffi/include/system_permissions.h
-/crates/ffi/module.modulemap
 .DS_Store
 **/__pycache__/

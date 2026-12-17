@@ -1,7 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string] $Work,
-    [Parameter(Mandatory = $true)][string] $Fixture,
-    [Parameter(Mandatory = $true)][string] $Library
+    [Parameter(Mandatory = $true)][string] $Fixture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,8 +21,7 @@ $sdkBin = Join-Path $env:WINDOWSSDKDIR "bin\$sdkVersion\$env:VSCMD_ARG_HOST_ARCH
 $makeAppx = Join-Path $sdkBin 'makeappx.exe'
 $signTool = Join-Path $sdkBin 'signtool.exe'
 
-Copy-Item -LiteralPath $Fixture -Destination (Join-Path $layout 'abi.exe')
-Copy-Item -LiteralPath $Library -Destination (Join-Path $layout 'system_permissions.dll')
+Copy-Item -LiteralPath $Fixture -Destination (Join-Path $layout 'package_identity.exe')
 
 @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -44,7 +42,7 @@ Copy-Item -LiteralPath $Library -Destination (Join-Path $layout 'system_permissi
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26100.0" MaxVersionTested="10.0.26100.0"/>
   </Dependencies>
   <Applications>
-    <Application Id="Fixture" Executable="abi.exe" uap10:RuntimeBehavior="packagedClassicApp"
+    <Application Id="Fixture" Executable="package_identity.exe" uap10:RuntimeBehavior="packagedClassicApp"
       uap10:TrustLevel="mediumIL" uap10:SupportsMultipleInstances="true">
       <uap:VisualElements DisplayName="SystemPermissions Test" Description="SDK package identity fixture"
         Square150x150Logo="Logo150.png" Square44x44Logo="Logo44.png" BackgroundColor="transparent"/>

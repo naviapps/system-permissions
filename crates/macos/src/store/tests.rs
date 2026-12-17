@@ -241,6 +241,36 @@ fn dropped_and_cancelled_reservations_leave_state_unchanged_and_unblock_refresh(
 }
 
 #[test]
+fn pre_cancelled_refresh_reserves_no_work_and_skips_the_provider() {
+    let (store, permissions) = permissions(&["camera"]);
+    let (jobs, work) = mpsc::channel();
+    let (send, receive) = mpsc::channel();
+    store.refresh_all_with(
+        SimulatedAccess(jobs),
+        || true,
+        move |batch| send.send(batch).unwrap(),
+    );
+
+    assert!(work.try_recv().is_err());
+    assert!(
+        receive
+            .try_recv()
+            .unwrap()
+            .unwrap()
+            .complete(true)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .admit(&permissions[0], WorkKind::Request),
+        Ok(Some(1))
+    );
+}
+
+#[test]
 fn isolated_and_invalid_options_do_not_supersede_the_default_scope() {
     let (store, permissions) = permissions(&["photos"]);
     let photos = &permissions[0];
@@ -338,6 +368,10 @@ fn direct_passive_access_completes_in_the_cli_fixture() {
             .recv_timeout(Duration::from_secs(5))
             .unwrap()
             .unwrap();
+        if id == "event_posting" {
+            assert!(matches!(result, GRANTED | DENIED), "{id}: {result:?}");
+            continue;
+        }
         assert!(
             matches!(
                 result,

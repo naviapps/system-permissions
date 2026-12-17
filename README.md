@@ -1,20 +1,20 @@
 # SystemPermissions
 
-System permission contracts and native integrations for Rust and C.
+System permission contracts and native integrations for Rust.
 Hosts own product requirements, explanations, prompt timing and recovery UI.
 
-Start with [Rust](#rust), the [C ABI](#c-abi), [macOS permissions](#macos-permissions)
-or [Windows privacy](#windows-privacy).
+Start with [Rust](#rust), [macOS permissions](#macos-permissions) or
+[Windows privacy](#windows-privacy).
 
 ## Layout
 
-| Path                                            | Contents                                                 |
-| ----------------------------------------------- | -------------------------------------------------------- |
-| `crates/`                                       | Rust implementation and C ABI definitions                |
-| `crates/ffi/tests/c/`                           | C ABI tests                                              |
-| `Artifacts/`, `ThirdParty/`, `sdk-tooling.toml` | Generated framework, upstream notices and build settings |
-| `fixtures/consumers/`                           | Independent package consumers                            |
-| `distribution/`                                 | Native acceptance drivers                                |
+| Path               | Contents                                 |
+| ------------------ | ---------------------------------------- |
+| `crates/`          | Portable Rust contracts and OS adapters  |
+| `ThirdParty/`      | Original and registry dependency notices |
+| `sdk-tooling.toml` | Pinned tooling and verification plans    |
+| `fixtures/`        | Rust Git consumer and Windows MSIX setup |
+| `distribution/`    | Native acceptance driver and its tests   |
 
 ## Responsibility
 
@@ -25,8 +25,7 @@ Installing the SDK preserves existing preferences, Keychain contents and OS gran
 Rust owns descriptors, platform metadata, identifier/options/result validation,
 access-state interpretation, direct and stored work admission, and state generations.
 Direct admission selects the operation capability and fills omitted options before any host
-provider runs. Explicit options retain their values. The same store rejects stale
-results in every binding. macOS and Windows adapters own their OS calls and native
+provider runs. Explicit options retain their values. The store rejects stale results. macOS and Windows adapters own their OS calls and native
 scheduling. A permission status is an observation, not a guarantee that a subsequent
 operation succeeds. DesktopActions retains its actual execution results.
 
@@ -87,24 +86,17 @@ package identity for status and reports `apiUnavailable` if it cannot query the
 API. Declare `webcam`, `microphone` or `location` in the package manifest as
 appropriate. A missing capability declaration reports `restricted`.
 
-Rust exposes `status`, `request` and `open_settings`. C hosts send `windowsStatus`,
-`windowsRequest` or `windowsOpenSettings` through `system_permissions_call`. Each
-accepts `permission` and `options`. For example, a passive camera check is:
-
-```json
-{ "op": "windowsStatus", "permission": { "id": "camera" }, "options": { "kind": "none" } }
-```
-
-A direct desktop consent request reports `unsupported` with the available Settings
-destination and completes without contacting the OS.
-Use `admitSettings` to resolve a destination without opening it. Open the page
+Rust exposes `status`, `request` and `open_settings`. A direct desktop consent
+request reports `PermissionResult::Unsupported` with the available Settings
+destination and completes without contacting the OS. Use `admit_settings` with
+`Platform::Windows` to resolve a destination without opening it. Open the page
 only through an explicit host action. A successful launch reports navigation
 only. Query status again after the user returns. The adapter runs on the caller's
 thread outside the store lock.
 
 ## Notification option wire contract
 
-`notificationOptions` is an unsigned 64-bit JSON integer shared by Rust and C.
+`notificationOptions` is an unsigned 64-bit JSON integer.
 Each name represents an SDK-defined wire bit.
 
 | Option                             | Wire bit |
@@ -177,149 +169,33 @@ let bundle = objc2_foundation::NSBundle::mainBundle();
 let missing = system_permissions_macos::missing_usage_descriptions(&photos, None, &bundle)?;
 ```
 
-## C ABI
-
-The objc2 notice manifest records the registry archive checksums and the upstream
-revision for each archive. The distributed crates use the terms in
-[the upstream MIT license](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt).
-
-The native contract uses ABI 16. Ship the bindings, native library and C header
-from the same revision. C hosts that previously used `preparePermission` can
-omit `platform` from `admitAccess` or `admitSettings` to receive the canonical
-descriptor and both platform decisions in one response. Use
-`system_permissions_result_view` to borrow the status, bytes and length together.
-
-The [Rust FFI](crates/ffi/src/lib.rs) defines the operation and memory contracts
-published in `system_permissions.h`.
-Results own their bytes; copy borrowed views before releasing the result. Store
-calls serialize state access and do not call host code while holding a lock.
-Read JSON object members by name. Freeing a store requires exclusive ownership
-and no concurrent callers.
-
-Call `system_permissions_macos_access_async` with a JSON object containing
-`permission`, optional `options` and a boolean `request`. Pass `request: false`
-for passive observations. C hosts can also call `macosAccess` through
-`system_permissions_call` for synchronous observations and requests.
-Both cancellation and completion callbacks are
-required. A missing callback returns `false` without starting the operation.
-A return value of `true` means the library invokes completion exactly once.
-Callbacks can run before the call returns or later on a framework thread. Keep
-the callback context live until completion and free the owned result passed to
-that callback. The library checks cancellation before starting work and before
-advancing an event posting or notification request to the authorization prompt.
-
-For typed native observations, call `system_permissions_macos_access_result_async`
-with the same input and callback lifetime rules. Its completion owns a Rust
-access result. Free it with `system_permissions_access_result_free`. Use
-`system_permissions_access_result_json` to obtain a JSON projection when needed.
-
-On macOS, send `macosOpenSettings` with `permission` and optional `options` to
-open the admitted destination, or send `macosOpenSettingsApp` directly. Call
-these explicit operations on the main thread. The boolean result reports
-whether opening succeeded.
-
-For a fixed tracking order, send `applyChanges` to `system_permissions_store_call`
-to apply a batch and receive only the positions and results that changed in the
-same transaction. The `snapshot` operation reads the full current state separately.
-
-For polling, use the stateless `validateDescriptors` request to obtain canonical
-descriptors in first-occurrence order. Validate provider results with
-`validateResult`. Hosts that need change notifications can compare their samples
-by permission.
-
-Rust coordinates stored-scope refreshes and explicit requests through `admit` and
-`finish`. `admitScoped` also validates options before reservation and identifies
-isolated Photos add-only operations without reserving any stored work.
-`completeScoped` lets a single scoped operation commit, retire its token and
-read the stored result in one store call. Separate cleanup still applies when
-the provider throws before completion or Rust rejects the update.
-`admitAllRefreshes` reserves work for all tracked scopes in one call and returns
-their tracking indices and tokens. It skips scopes with pending requests. A
-newer request supersedes earlier work. `system_permissions_macos_store_refresh_all_async`
-reserves scopes and collects observations in Rust. Pass its owned batch to
-`system_permissions_store_complete_refresh` exactly once on the publication
-queue. It retires reservations and returns the changed results in one transaction.
-Pass `true` for cancellation to retire the batch without publishing.
-
-For individual native observations, `system_permissions_store_complete_access`
-borrows Rust results in token order. A null observation array abandons the batch
-and a null item reports API unavailable. The caller retains ownership of every
-observation.
-
-Use `system_permissions_store_complete` for JSON observations supplied by the
-host. A malformed capability becomes an API-unavailable observation for that
-scope. Malformed payloads and batches over the 1 MiB wire limit fail without
-changing stored results and still retire their
-reservations. A zero-length payload retires the tokens without publishing after
-cancellation or an abandoned provider call. Hosts can also finish batches via
-`system_permissions_store_finish_many`. Stale cleanup cannot retire a newer request.
-Cancellation does not revive earlier tokens or reverse an OS effect. Adapters
-retain native task and thread scheduling.
-
-The lower-level `begin` and `apply` operations provide explicit manual ordering.
-Manual begin supersedes existing work, including pending request protection.
-An applied token remains reusable until superseded, removed or explicitly finished.
-Use one store's tokens only with that same store. Independent checkers and status
-observers do not participate in a store's admission lifecycle.
-
-On macOS 26 or later, [prepare the framework](#macos-setup) at the selected revision.
-Install `CSystemPermissions.framework` from the universal slice of
-`Artifacts/CSystemPermissions.xcframework` with its retained notices. Include
-`<CSystemPermissions/system_permissions.h>` and link with
-`-framework CSystemPermissions`, using `-F` and a runtime search path that select
-the installed framework's parent directory. The installed C client needs only
-the installed native artifact and system tools.
-
 ## Development and verification
 
 Run the check for the part you are changing from the repository root.
 
-| Check                        | Command                              | Requirements                                                      |
-| ---------------------------- | ------------------------------------ | ----------------------------------------------------------------- |
-| Rust source checks           | `mise run --skip-tools check-source` | Pinned [Rust](rust-toolchain.toml) and fetched Cargo dependencies |
-| Lint and native C ABI        | `mise run check-bindings`            | macOS 26+ and pinned [developer tools](#macos-setup)              |
-| Full macOS contributor check | `mise run check`                     | macOS 26+ and pinned [developer tools](#macos-setup)              |
-
-For Rust changes, run `cargo fetch --locked` followed by
-`mise run --skip-tools check-source` for rustfmt, Clippy and workspace tests.
-`mise run check` runs the Rust source checks, source lint and native C fixture.
-Run `mise run sdk-tooling -- quality check` or
-`mise run sdk-tooling -- quality format` for source maintenance.
+| Check                        | Command                              | Requirements                                      |
+| ---------------------------- | ------------------------------------ | ------------------------------------------------- |
+| Rust source checks           | `mise run --skip-tools check-source` | Pinned Rust and fetched Cargo dependencies        |
+| Source and workflow lint     | `mise run check-quality`             | Pinned developer tools                            |
+| Full macOS contributor check | `mise run check`                     | macOS 26 or later and Xcode with the pinned tools |
 
 ### macOS setup
 
-On macOS 26 or later with Xcode and mise 2026.10.15 or later, check out the
-selected SDK revision, review `mise.toml`, and install the pinned tools.
+With Xcode and mise 2026.10.15 or later, review [mise.toml](mise.toml) and run:
 
 ```sh
 mise trust mise.toml
 mise install
-mise exec -- rustup target add aarch64-apple-darwin x86_64-apple-darwin
 mise exec -- cargo fetch --locked
-mise run prepare-native
+mise run check
 ```
 
-`mise run prepare-native` generates or reuses the
-verified framework and receipt under `Artifacts/`. [`sdk-tooling.toml`](sdk-tooling.toml)
-pins SDK Tooling and declares its artifact and distribution inputs. The
-XCFramework bundles the generated header from `crates/ffi/include/`, the module
-map from `crates/ffi/` and original notices in `Resources/ThirdPartyNotices.txt`.
-SDK Tooling extracts registry dependency notices from verified Cargo archives
-and reads the standard library copyright HTML from the pinned compiler.
-The pinned SDK Tooling package supplies the remaining Rust notices and their
-provenance. The original PermissionsKit notice and registry overrides stay in
-the source `ThirdParty/` directory.
-Use `mise run sdk-tooling -- c-headers generate` to prepare local declarations,
-`mise run sdk-tooling -- c-headers check` to compare them with the bundle or
-`mise run sdk-tooling -- xcframework --verify` to verify the framework and receipt.
+Run `mise run sdk-tooling -- quality format` to apply source formatting.
 
 ### Distribution verification
 
-Run `mise run check-distribution` from a clean, committed SDK checkout.
-This prepares and verifies the framework, runs the distribution driver tests,
-and runs the independent Rust client and the C ABI fixture against the installed
-framework. The hosted macOS job uses the same check. After `mise run prepare-native`, run
-`mise run sdk-tooling -- check-binding c` for the native C fixture alone.
+Run `mise run check-distribution` from a clean, committed SDK checkout. The
+macOS plan tests the acceptance driver and runs the independent Rust Git client.
 
 Run the hosted macOS and Windows distribution checks from the SDK checkout at
 the intended commit on `main`:
@@ -331,24 +207,21 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
 
 #### Windows native acceptance
 
-Use an owned Windows x64 or ARM64 worker. Review [`mise.toml`](mise.toml) and
-install the host-native Rust version from
-[`rust-toolchain.toml`](rust-toolchain.toml), Visual Studio C++ tools for the
-x64 target and the pinned generation tools. Run from the SDK root:
+Use an owned Windows x64 or ARM64 worker with host-native Python and Rust. Install
+Visual Studio C++ tools for x64. Review [mise.toml](mise.toml) and run from a clean,
+committed SDK checkout:
 
 ```powershell
 mise trust mise.toml
-mise install python uv "cargo:cbindgen"
+mise install python uv
 rustup target add x86_64-pc-windows-msvc
-mise run sdk-tooling -- python distribution/verify_windows.py
+mise run sdk-tooling -- python -m distribution.verify_windows
 ```
 
-The driver runs Rust and C checks against the verified x64 build. On ARM64, the
-x64 executable runs under emulation. The DLL, import library and native receipt
-are in `.native-build/windows/win-x64/`. C callers use the generated
-`crates/ffi/include/system_permissions.h`, the matching import library and the DLL
-beside their executable. Keep the native build's `ThirdParty/` directory with
-distributed binaries.
+The driver runs the Rust tests and builds a standalone x64 Rust executable that
+verifies the unpackaged identity and the camera status result. On ARM64, the
+executable runs under x64 emulation. The acceptance receipt records the tested
+source, executable digest and whether the installed MSIX check ran.
 
 The hosted x64 job adds `--packaged-desktop` on a disposable GitHub-hosted runner.
 Its MSIX fixture checks package identity, nonprompting status, unsupported direct
@@ -358,33 +231,29 @@ grants and Settings unchanged.
 
 #### Standalone consumers
 
-After `mise run prepare-native`, run `mise run sdk-tooling -- rust-c-consumers`
-for the independent Rust Git and installed C clients on macOS with the pinned
-toolchain available from the temporary consumer directory. The C client runs
-the same fixture as `check-binding c`. Both exercise notification options and rejection
-of mismatched input without permission requests or OS settings access. The Rust
-client resolves a fresh Cargo lock and may fetch public registry crates into an
-empty cache before it builds and runs offline. The gate checks each Git dependency
-against the declared sources and uses a copied framework. SDK Tooling runs it
-in the macOS distribution job.
+Run `mise run sdk-tooling -- rust-c-consumers --language rust` for the independent
+Rust Git client on macOS. Make the pinned toolchain available from the temporary
+consumer directory. The client exercises notification options, validation, work
+admission and a passive native status check. It resolves a fresh Cargo lock and may
+fetch public registry crates into an empty cache before it builds and runs offline.
+The gate verifies each Git dependency against the declared sources.
 
 From a shallow checkout, pass a complete local mirror or bundle that contains the
 exact SDK commit. The optional evidence path must be unused and outside the SDK
 checkout:
 
 ```sh
-mise run sdk-tooling -- rust-c-consumers \
+mise run sdk-tooling -- rust-c-consumers --language rust \
   --git-source /path/to/system-permissions.bundle \
   --evidence /path/to/new/installed-consumers.json
 ```
 
-GitHub Actions runs Rust source checks and the C ABI fixture on macOS 26 and 27
-and Rust tests on Windows x64. The SDK Tooling distribution jobs verify native
-artifacts and independent consumers. Use injected effects for requests and
-Settings navigation. Run live passive status checks and Windows ARM64 emulation
-in an owned isolated worker.
+GitHub Actions runs Rust source checks on macOS 26 and 27 and Windows x64. Use injected
+effects for requests and Settings navigation. Run live observations and Windows
+ARM64 emulation in owned isolated fixtures.
 
 ## License
 
 This SDK is licensed under the [MIT License](LICENSE). Keep the original notices
-included with each redistributed native artifact.
+in [ThirdParty](ThirdParty/) with redistributed binaries. The objc2 notice
+manifest records the verified archive checksums and their upstream revision.

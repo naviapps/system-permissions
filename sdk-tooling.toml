@@ -1,40 +1,20 @@
 [tooling]
 revision = "972220c3880223ef2fe567b0f16d7eae217788ac"
 
-[[native.artifacts]]
-id = "sdk"
-symbol_prefix = "system_permissions_"
-minimum_macos = "26.0"
-
 [checks.rust_c]
 git_url = "https://github.com/naviapps/system-permissions.git"
 rust_packages = ["system-permissions", "system-permissions-macos"]
 
-[checks.rust_c.c]
-framework = "Artifacts/CSystemPermissions.xcframework/macos-arm64_x86_64/CSystemPermissions.framework"
-header = "system_permissions.h"
-c_fixture = "crates/ffi/tests/c/abi.c"
-
-[checks.bindings]
-abi_fixture = "crates/ffi/tests/c/abi.c"
-
 [distribution.macos]
 commands = [
-  ["rustup", "target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"],
   ["cargo", "fetch", "--locked"],
   ["python", "-m", "unittest", "discover", "-s", "distribution/tests", "-v"],
-  ["sdk-tooling", "xcframework", "--ensure"],
-  ["sdk-tooling", "rust-c-consumers"],
+  ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
   ["python", "-m", "unittest", "discover", "-s", "distribution/tests"],
-  [
-    "sdk-tooling",
-    "windows",
-    "distribution/verify_windows.py",
-    "--packaged-desktop",
-  ],
+  ["python", "-m", "distribution.verify_windows", "--packaged-desktop"],
 ]
