@@ -13,6 +13,7 @@ rust_packages = ["system-permissions", "system-permissions-macos"]
 [checks.rust_c.c]
 framework = "Artifacts/CSystemPermissions.xcframework/macos-arm64_x86_64/CSystemPermissions.framework"
 header = "system_permissions.h"
+c_fixture = "crates/ffi/tests/c/abi.c"
 
 [checks.bindings]
 abi_fixture = "crates/ffi/tests/c/abi.c"
@@ -23,7 +24,6 @@ commands = [
   ["cargo", "fetch", "--locked"],
   ["python", "-m", "unittest", "discover", "-s", "distribution/tests", "-v"],
   ["sdk-tooling", "xcframework", "--ensure"],
-  ["sdk-tooling", "check-binding", "c"],
   ["sdk-tooling", "rust-c-consumers"],
 ]
 

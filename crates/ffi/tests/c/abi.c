@@ -1,4 +1,14 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#ifdef __APPLE__
+#if __has_include(<CSystemPermissions/system_permissions.h>)
+#include <CSystemPermissions/system_permissions.h>
+#endif
+#endif
+#ifndef SYSTEM_PERMISSIONS_ABI_VERSION
 #include "system_permissions.h"
+#endif
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -188,11 +198,57 @@ static void test_access_result(void) {
     expect(projection, 0, "{\"kind\":\"supported\",\"value\":\"unknown\"}");
 }
 
+static void test_store_work_admission(void) {
+    expect(call("{\"op\":\"storeBatchLimit\"}"), 0, "1024");
+    SystemPermissionsStore *store = system_permissions_store_new();
+    assert(store != NULL);
+    SystemPermissionsResult *tracked =
+        store_call(store, "{\"op\":\"track\",\"permissions\":[{\"id\":\"camera\"}]}");
+    char *before = copy_result(tracked, 0);
+    system_permissions_result_free(tracked);
+    expect(store_call(store,
+                      "{\"op\":\"admit\",\"permission\":{\"id\":\"camera\"},\"kind\":\"request\"}"),
+           0, "{\"token\":1}");
+    expect(store_call(store, "{\"op\":\"track\",\"permissions\":[[\"microphone\"]]}"), 1,
+           "{\"error\":\"invalidJson\"}");
+    expect(store_call(store,
+                      "{\"op\":\"applyChanges\",\"updates\":[[{\"id\":\"camera\"},1,"
+                      "{\"kind\":\"supported\",\"value\":\"denied\"}]],\"cancelled\":false}"),
+           1, "{\"error\":\"invalidJson\"}");
+    expect(store_call(store, "{\"op\":\"snapshot\"}"), 0, before);
+    free(before);
+
+    const char *change =
+        "{\"op\":\"applyChanges\",\"updates\":[{\"permission\":{\"id\":\"camera\"},\"token\":1,"
+        "\"result\":{\"kind\":\"supported\",\"value\":\"granted\"}}],\"cancelled\":false}";
+    expect(store_call(store, change), 0,
+           "[{\"index\":0,\"result\":{\"kind\":\"supported\",\"value\":\"granted\"}}]");
+    expect(store_call(store, change), 0, "[]");
+    expect(store_call(store,
+                      "{\"op\":\"admitScoped\",\"permission\":{\"id\":\"camera\"},"
+                      "\"options\":{\"kind\":\"photos\",\"photoAccessLevel\":\"addOnly\"},"
+                      "\"kind\":\"request\",\"cancelled\":false}"),
+           0, "{\"kind\":\"invalidOptions\"}");
+    const char *refresh =
+        "{\"op\":\"admit\",\"permission\":{\"id\":\"camera\"},\"kind\":\"refresh\"}";
+    expect(store_call(store, refresh), 0, "{\"token\":null}");
+    expect(store_call(store, "{\"op\":\"finish\",\"token\":1}"), 0, "{\"finished\":true}");
+    expect(store_call(store, refresh), 0, "{\"token\":2}");
+    expect(store_call(store,
+                      "{\"op\":\"applyChanges\",\"updates\":[{\"permission\":{\"id\":\"camera\"},\"token\":1,"
+                      "\"result\":{\"kind\":\"supported\",\"value\":\"denied\"}}],\"cancelled\":false}"),
+           0, "[]");
+    expect(store_call(store, "{\"op\":\"get\",\"permission\":{\"id\":\"camera\"}}"), 0,
+           "{\"kind\":\"supported\",\"value\":\"granted\"}");
+    system_permissions_store_free(store);
+}
+
 static void test_contract(void) {
     assert(system_permissions_abi_version() == SYSTEM_PERMISSIONS_ABI_VERSION);
     test_async_macos_access();
     test_access_result();
     test_cancelled_store_refresh();
+    test_store_work_admission();
     SystemPermissionsResultView absent = system_permissions_result_view(NULL);
     assert(absent.status == 1 && absent.data == NULL && absent.length == 0);
     system_permissions_result_free(NULL);
@@ -234,6 +290,16 @@ static void test_contract(void) {
     expect(call("{\"op\":\"validateOptions\",\"permission\":{\"id\":\"notifications\"},\"options\":"
                 "{\"kind\":\"notifications\",\"notificationOptions\":18446744073709551615}}"),
            0, "{\"kind\":\"notifications\",\"notificationOptions\":18446744073709551615}");
+    expect(call("{\"op\":\"admitAccess\",\"platform\":\"macos\",\"request\":false,"
+                "\"permission\":{\"id\":\"notifications\"},"
+                "\"options\":{\"kind\":\"notifications\",\"notificationOptions\":18446744073709551615}}"),
+           0, "{\"options\":{\"kind\":\"notifications\",\"notificationOptions\":18446744073709551615}}");
+    expect(call("{\"op\":\"validateOptions\",\"permission\":{\"id\":\"camera\"},"
+                "\"options\":{\"kind\":\"notifications\",\"notificationOptions\":5}}"),
+           1, "{\"error\":\"invalidOptions\"}");
+    expect(call("{\"op\":\"admitSettings\",\"platform\":\"macos\",\"permission\":{\"id\":\"camera\"},"
+                "\"options\":{\"kind\":\"photos\",\"photoAccessLevel\":\"addOnly\"}}"),
+           0, "{\"result\":{\"kind\":\"failed\",\"error\":\"invalidOptions\"}}");
 
     SystemPermissionsStore *changed = system_permissions_store_new();
     SystemPermissionsResult *prior = store_call(

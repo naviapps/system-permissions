@@ -316,9 +316,9 @@ Use `mise run sdk-tooling -- c-headers generate` to prepare local declarations,
 ### Distribution verification
 
 Run `mise run check-distribution` from a clean, committed SDK checkout.
-This prepares and verifies the framework, runs the C ABI fixture and distribution
-driver tests, and runs the independent installed Rust and C clients. The hosted
-macOS job uses the same check. After `mise run prepare-native`, run
+This prepares and verifies the framework, runs the distribution driver tests,
+and runs the independent Rust client and the C ABI fixture against the installed
+framework. The hosted macOS job uses the same check. After `mise run prepare-native`, run
 `mise run sdk-tooling -- check-binding c` for the native C fixture alone.
 
 Run the hosted macOS and Windows distribution checks from the SDK checkout at
@@ -359,8 +359,9 @@ grants and Settings unchanged.
 #### Standalone consumers
 
 After `mise run prepare-native`, run `mise run sdk-tooling -- rust-c-consumers`
-for the independent Rust Git and installed C clients on macOS with the pinned toolchain available from the
-temporary consumer directory. Both exercise notification options and rejection
+for the independent Rust Git and installed C clients on macOS with the pinned
+toolchain available from the temporary consumer directory. The C client runs
+the same fixture as `check-binding c`. Both exercise notification options and rejection
 of mismatched input without permission requests or OS settings access. The Rust
 client resolves a fresh Cargo lock and may fetch public registry crates into an
 empty cache before it builds and runs offline. The gate checks each Git dependency
