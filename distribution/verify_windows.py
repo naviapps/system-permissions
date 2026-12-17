@@ -3,10 +3,8 @@
 
 import argparse
 import os
-import struct
 import subprocess
 import sys
-import zlib
 from pathlib import Path
 
 from sdk_tooling import artifacts
@@ -20,28 +18,9 @@ EXAMPLE = "package_identity"
 PACKAGED_FIXTURE = "fixtures/acceptance/windows/verify-package.ps1"
 
 
-def transparent_png(size):
-    def chunk(kind, data):
-        body = kind + data
-        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
-
-    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    # Each scanline starts with filter 0, followed by transparent RGBA pixels.
-    pixels = bytes((1 + 4 * size) * size)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress(pixels))
-        + chunk(b"IEND", b"")
-    )
-
-
 def check_packaged_desktop(root, executable, work, environment):
     powershell = Path(environment["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    layout = work / "layout"
-    layout.mkdir(parents=True)
-    for size in (44, 50, 150):
-        (layout / f"Logo{size}.png").write_bytes(transparent_png(size))
+    work.mkdir()
     subprocess.run(
         [
             powershell,

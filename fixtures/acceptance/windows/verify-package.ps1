@@ -10,9 +10,6 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
 }
 
 $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 12)
-$identity = "NaviApps.SystemPermissions.Test.$suffix"
-$publisher = "CN=$identity"
-$alias = "system-permissions-$suffix.exe"
 $layout = Join-Path $Work 'layout'
 $package = Join-Path $Work 'permissions.msix'
 $certificatePath = Join-Path $Work 'fixture.cer'
@@ -21,46 +18,11 @@ $sdkBin = Join-Path $env:WINDOWSSDKDIR "bin\$sdkVersion\$env:VSCMD_ARG_HOST_ARCH
 $makeAppx = Join-Path $sdkBin 'makeappx.exe'
 $signTool = Join-Path $sdkBin 'signtool.exe'
 
-Copy-Item -LiteralPath $Fixture -Destination (Join-Path $layout 'package_identity.exe')
-
-@"
-<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
-  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
-  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 uap10 rescap">
-  <Identity Name="$identity" Publisher="$publisher" Version="1.0.0.0" ProcessorArchitecture="x64"/>
-  <Properties>
-    <DisplayName>SystemPermissions Test</DisplayName>
-    <PublisherDisplayName>Navi Apps LLC</PublisherDisplayName>
-    <Logo>Logo50.png</Logo>
-  </Properties>
-  <Resources><Resource Language="en-us"/></Resources>
-  <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26100.0" MaxVersionTested="10.0.26100.0"/>
-  </Dependencies>
-  <Applications>
-    <Application Id="Fixture" Executable="package_identity.exe" uap10:RuntimeBehavior="packagedClassicApp"
-      uap10:TrustLevel="mediumIL" uap10:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName="SystemPermissions Test" Description="SDK package identity fixture"
-        Square150x150Logo="Logo150.png" Square44x44Logo="Logo44.png" BackgroundColor="transparent"/>
-      <Extensions>
-        <uap5:Extension Category="windows.appExecutionAlias">
-          <uap5:AppExecutionAlias uap10:Subsystem="console">
-            <uap5:ExecutionAlias Alias="$alias"/>
-          </uap5:AppExecutionAlias>
-        </uap5:Extension>
-      </Extensions>
-    </Application>
-  </Applications>
-  <Capabilities>
-    <rescap:Capability Name="runFullTrust"/>
-    <DeviceCapability Name="webcam"/>
-  </Capabilities>
-</Package>
-"@ | Set-Content (Join-Path $layout 'AppxManifest.xml') -Encoding UTF8
+$metadata = @(& $Fixture '--stage-msix' $layout $suffix)
+if ($LASTEXITCODE -ne 0 -or $metadata.Count -ne 3) {
+    throw 'Could not prepare the MSIX fixture layout.'
+}
+$identity, $publisher, $alias = $metadata
 
 & $makeAppx pack /d $layout /p $package
 if ($LASTEXITCODE -ne 0) { throw "MSIX creation failed ($LASTEXITCODE)." }

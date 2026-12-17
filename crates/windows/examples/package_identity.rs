@@ -1,18 +1,45 @@
-#[cfg(windows)]
+use std::{env, ffi::OsStr, path::Path};
+
+#[path = "package_identity/msix_layout.rs"]
+mod msix_layout;
+
 fn main() {
+    let mut args = env::args_os().skip(1);
+    let argument = args.next();
+    if argument.as_deref() == Some(OsStr::new("--stage-msix")) {
+        let layout = args.next().expect("Expected an MSIX layout path");
+        let suffix = args.next().expect("Expected a fixture identity suffix");
+        assert!(args.next().is_none(), "Expected only a layout and suffix");
+        let package = msix_layout::stage(
+            Path::new(&layout),
+            suffix.to_str().expect("Expected an ASCII identity suffix"),
+            &env::current_exe().expect("Could not locate the fixture executable"),
+        )
+        .expect("Could not stage the MSIX layout");
+        println!(
+            "{}\n{}\n{}",
+            package.identity, package.publisher, package.alias
+        );
+        return;
+    }
+
+    assert!(
+        args.next().is_none(),
+        "Expected at most one package full name"
+    );
+    #[cfg(windows)]
+    check_desktop(argument.as_deref());
+}
+
+#[cfg(windows)]
+fn check_desktop(expected_package: Option<&OsStr>) {
     use permissions_core::{
         Capability, Descriptor, OperationError, Options, PermissionResult, Platform,
         SettingsAdmission, Status, admit_settings,
     };
     use system_permissions_windows::{request, status};
 
-    let mut args = std::env::args_os().skip(1);
-    let expected_package = args.next();
-    assert!(
-        args.next().is_none(),
-        "Expected at most one package full name"
-    );
-    verify_identity(expected_package.as_deref());
+    verify_identity(expected_package);
 
     let camera = Descriptor::built_in("camera").unwrap();
     let capability = Capability {
@@ -94,6 +121,3 @@ fn verify_identity(expected: Option<&std::ffi::OsStr>) {
         .expect("Expected a NUL-terminated package full name");
     assert_eq!(OsString::from_wide(full_name).as_os_str(), expected);
 }
-
-#[cfg(not(windows))]
-fn main() {}
