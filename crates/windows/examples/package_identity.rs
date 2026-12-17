@@ -1,32 +1,31 @@
-use std::{env, ffi::OsStr, path::Path};
+use std::{env, ffi::OsStr};
 
+#[cfg(windows)]
+#[path = "package_identity/msix.rs"]
+mod msix;
+#[cfg(any(windows, test))]
 #[path = "package_identity/msix_layout.rs"]
 mod msix_layout;
 
 fn main() {
     let mut args = env::args_os().skip(1);
     let argument = args.next();
-    if argument.as_deref() == Some(OsStr::new("--stage-msix")) {
-        let layout = args.next().expect("Expected an MSIX layout path");
-        let suffix = args.next().expect("Expected a fixture identity suffix");
-        assert!(args.next().is_none(), "Expected only a layout and suffix");
-        let package = msix_layout::stage(
-            Path::new(&layout),
-            suffix.to_str().expect("Expected an ASCII identity suffix"),
-            &env::current_exe().expect("Could not locate the fixture executable"),
-        )
-        .expect("Could not stage the MSIX layout");
-        println!(
-            "{}\n{}\n{}",
-            package.identity, package.publisher, package.alias
-        );
-        return;
-    }
-
     assert!(
         args.next().is_none(),
-        "Expected at most one package full name"
+        "Expected --verify-msix or a package full name"
     );
+    if argument.as_deref() == Some(OsStr::new("--verify-msix")) {
+        #[cfg(not(windows))]
+        panic!("MSIX acceptance requires Windows");
+        #[cfg(windows)]
+        {
+            if let Err(error) = msix::verify() {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     #[cfg(windows)]
     check_desktop(argument.as_deref());
 }

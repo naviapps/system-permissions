@@ -1,10 +1,8 @@
 //! Stage the fixture payload before the hosted worker signs and installs it.
 
-use std::{
-    fs::{self, File},
-    io::{self, BufWriter, Write},
-    path::Path,
-};
+use std::io::{self, Write};
+#[cfg(windows)]
+use std::path::Path;
 
 const LOGO_SIZES: [u32; 3] = [44, 50, 150];
 
@@ -44,7 +42,13 @@ impl Package {
     }
 }
 
+#[cfg(windows)]
 pub(super) fn stage(layout: &Path, suffix: &str, executable: &Path) -> io::Result<Package> {
+    use std::{
+        fs::{self, File},
+        io::BufWriter,
+    };
+
     let package = Package::new(suffix)?;
     fs::create_dir(layout)?;
     fs::copy(executable, layout.join("package_identity.exe"))?;

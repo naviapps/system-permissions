@@ -15,26 +15,12 @@ from sdk_tooling.workspaces import temporary_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = "package_identity"
-PACKAGED_FIXTURE = "fixtures/acceptance/windows/verify-package.ps1"
 
 
-def check_packaged_desktop(root, executable, work, environment):
-    powershell = Path(environment["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+def check_packaged_desktop(executable, work, environment):
     work.mkdir()
     subprocess.run(
-        [
-            powershell,
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            root / PACKAGED_FIXTURE,
-            "-Work",
-            work,
-            "-Fixture",
-            executable,
-        ],
+        [executable, "--verify-msix"],
         cwd=work,
         env=environment,
         check=True,
@@ -77,7 +63,7 @@ def accept(root, environment, *, packaged_desktop=False):
         acceptance.verify_source(source_error)
         acceptance.run(executable, cwd=candidate)
         if packaged_desktop:
-            check_packaged_desktop(root, executable, work / "msix", acceptance.env)
+            check_packaged_desktop(executable, work / "msix", acceptance.env)
         inventory.verify_unchanged("The Rust executable changed during acceptance")
 
     acceptance.verify_source(source_error)

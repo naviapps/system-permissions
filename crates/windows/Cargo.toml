@@ -26,3 +26,10 @@ windows = { version = "0.62.2", features = [
 
 [dev-dependencies]
 png = "0.18.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62.2", features = [
+  "ApplicationModel",
+  "Management_Deployment",
+  "System",
+] }

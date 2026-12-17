@@ -65,9 +65,7 @@ class WindowsAcceptanceTests(unittest.TestCase):
         )
         executable = build_dir.parent / "consumer/package_identity.exe"
         acceptance.run.assert_called_once_with(executable, cwd=executable.parent)
-        packaged.assert_called_once_with(
-            self.root, executable, build_dir.parent / "msix", acceptance.env
-        )
+        packaged.assert_called_once_with(executable, build_dir.parent / "msix", acceptance.env)
         source_error = "System Permissions sources or tools changed during Windows acceptance"
         self.assertEqual(acceptance.verify_source.call_args_list, [call(source_error)] * 2)
         receipt, metadata = acceptance.write_receipt.call_args.args
@@ -79,28 +77,15 @@ class WindowsAcceptanceTests(unittest.TestCase):
         self.assertFalse(build_dir.parent.exists())
 
     def test_msix_uses_the_standalone_rust_executable(self):
-        windows = self.root / "Windows"
-        environment = {"SYSTEMROOT": str(windows)}
+        environment = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
         executable = self.root / "package_identity.exe"
         work = self.root / "msix"
         with patch.object(driver.subprocess, "run") as run:
-            driver.check_packaged_desktop(self.root, executable, work, environment)
+            driver.check_packaged_desktop(executable, work, environment)
 
         self.assertTrue(work.is_dir())
         run.assert_called_once_with(
-            [
-                windows / "System32/WindowsPowerShell/v1.0/powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                self.root / driver.PACKAGED_FIXTURE,
-                "-Work",
-                work,
-                "-Fixture",
-                executable,
-            ],
+            [executable, "--verify-msix"],
             cwd=work,
             env=environment,
             check=True,

@@ -224,10 +224,10 @@ executable runs under x64 emulation. The acceptance receipt records the tested
 source, executable digest and whether the installed MSIX check ran.
 
 The hosted x64 job adds `--packaged-desktop` on a disposable GitHub-hosted runner.
-Its MSIX fixture checks package identity, nonprompting status, unsupported direct
-consent and Settings admission, then removes the package and its test certificate.
-The fixture performs only passive checks and admission. It leaves permission
-grants and Settings unchanged.
+The Rust fixture stages, packs, signs and installs its MSIX. The installed
+executable checks package identity, nonprompting status, unsupported direct
+consent and Settings admission. The fixture removes the package, its test
+certificate and its private key. Permission grants and Settings remain unchanged.
 
 #### Standalone consumers
 
