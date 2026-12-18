@@ -231,12 +231,19 @@ certificate and its private key. Permission grants and Settings remain unchanged
 
 #### Standalone consumers
 
-Run `mise run sdk-tooling -- rust-c-consumers --language rust` for the independent
-Rust Git client on macOS. Make the pinned toolchain available from the temporary
-consumer directory. The client exercises notification options, validation, work
-admission and a passive native status check. It resolves a fresh Cargo lock and may
-fetch public registry crates into an empty cache before it builds and runs offline.
-The gate verifies each Git dependency against the declared sources.
+Run the independent Rust Git client on macOS with the pinned Rust toolchain.
+Set `tooling` to a checkout of the SDK Tooling revision pinned in
+`sdk-tooling.toml` and fetch the helper's locked dependencies first.
+
+```sh
+mise exec -- cargo fetch --locked --manifest-path "$tooling/crates/cargo-registry/Cargo.toml"
+mise run sdk-tooling -- rust-c-consumers --language rust
+```
+
+The client exercises notification options, validation, work admission and a
+passive native status check. It resolves a fresh Cargo lock and may fetch public
+registry crates into an empty cache before it builds and runs offline. The gate
+verifies each Git dependency against the declared sources.
 
 From a shallow checkout, pass a complete local mirror or bundle that contains the
 exact SDK commit. The optional evidence path must be unused and outside the SDK

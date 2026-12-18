@@ -1,5 +1,5 @@
 [tooling]
-revision = "ea9ae04a913061ccec5e9712de3d67e4d9db6702"
+revision = "a971f8b62a7e2fa03c060250d6f7ea42caeb6652"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/system-permissions.git"
@@ -16,6 +16,13 @@ packaged_desktop = true
 [distribution.macos]
 commands = [
   ["cargo", "fetch", "--locked"],
+  [
+    "cargo",
+    "fetch",
+    "--locked",
+    "--manifest-path",
+    "{tooling-rust}/crates/cargo-registry/Cargo.toml",
+  ],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
 
