@@ -1,20 +1,26 @@
 [tooling]
-revision = "972220c3880223ef2fe567b0f16d7eae217788ac"
+revision = "ea9ae04a913061ccec5e9712de3d67e4d9db6702"
 
 [checks.rust_c]
 git_url = "https://github.com/naviapps/system-permissions.git"
 rust_packages = ["system-permissions", "system-permissions-macos"]
 
+[checks.windows_rust]
+name = "system-permissions-windows"
+check = ["--workspace"]
+build = ["--release", "--package", "system-permissions-windows", "--example", "package_identity"]
+executable = "release/examples/package_identity.exe"
+static_crt = true
+packaged_desktop = true
+
 [distribution.macos]
 commands = [
   ["cargo", "fetch", "--locked"],
-  ["python", "-m", "unittest", "discover", "-s", "distribution/tests", "-v"],
   ["sdk-tooling", "rust-c-consumers", "--language", "rust"],
 ]
 
 [distribution.windows]
 commands = [
   ["rustup", "install", "--no-self-update"],
-  ["python", "-m", "unittest", "discover", "-s", "distribution/tests"],
-  ["python", "-m", "distribution.verify_windows", "--packaged-desktop"],
+  ["sdk-tooling", "windows-rust", "--packaged-desktop"],
 ]

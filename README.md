@@ -195,7 +195,7 @@ Run `mise run sdk-tooling -- quality format` to apply source formatting.
 ### Distribution verification
 
 Run `mise run check-distribution` from a clean, committed SDK checkout. The
-macOS plan tests the acceptance driver and runs the independent Rust Git client.
+macOS plan runs the independent Rust Git client.
 
 Run the hosted macOS and Windows distribution checks from the SDK checkout at
 the intended commit on `main`:
@@ -215,13 +215,13 @@ committed SDK checkout:
 mise trust mise.toml
 mise install python uv
 rustup target add x86_64-pc-windows-msvc
-mise run sdk-tooling -- python -m distribution.verify_windows
+mise run sdk-tooling -- windows-rust
 ```
 
-The driver runs the Rust tests and builds a standalone x64 Rust executable that
-verifies the unpackaged identity and the camera status result. On ARM64, the
-executable runs under x64 emulation. The acceptance receipt records the tested
-source, executable digest and whether the installed MSIX check ran.
+SDK Tooling runs the Rust checks and builds a standalone x64 Rust executable
+that verifies the unpackaged identity and the camera status result. On ARM64,
+the executable runs under x64 emulation. The acceptance receipt records the
+tested source, executable digest and whether the installed MSIX check ran.
 
 The hosted x64 job adds `--packaged-desktop` on a disposable GitHub-hosted runner.
 The Rust fixture stages, packs, signs and installs its MSIX. The installed
