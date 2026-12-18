@@ -1,6 +1,6 @@
 use system_permissions::{
-    Descriptor, Error, Options, PermissionResult, Platform, Status, Store, Update, WorkKind, call,
-    metadata,
+    AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, Status, Store, Update,
+    WorkKind, admit_access, metadata,
 };
 
 fn main() {
@@ -20,11 +20,10 @@ fn main() {
         }
     );
 
-    let wire = call(
-        br#"{"op":"validateOptions","permission":{"id":"notifications"},"options":{"kind":"notifications","notificationOptions":18446744073709551615}}"#,
-    )
-    .unwrap();
-    assert_eq!(wire["notificationOptions"].as_u64(), Some(u64::MAX));
+    assert_eq!(
+        admit_access(&notifications, Platform::Macos, false, Some(&all_bits)),
+        Ok(AccessAdmission::Proceed { options: all_bits })
+    );
     let mut store = Store::new();
     store.track(std::slice::from_ref(&camera)).unwrap();
     let token = store.admit(&camera, WorkKind::Request).unwrap().unwrap();
