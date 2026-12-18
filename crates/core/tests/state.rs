@@ -246,41 +246,28 @@ fn metadata_conflicts_and_invalid_batches_are_atomic_even_if_cancelled_or_stale(
 }
 
 #[test]
-fn store_wire_shapes_reject_unknown_fields_and_preserve_descriptor_in_snapshot() {
+fn snapshots_preserve_descriptors_and_store_batch_limits_are_atomic() {
     let mut store = Store::new();
-    let mut dispatch = |value| {
-        store
-            .dispatch(parse_store(&serde_json::to_vec(&value).unwrap()).unwrap())
-            .unwrap()
-    };
+    let camera = permission("camera");
+    let before = store.track(std::slice::from_ref(&camera)).unwrap();
     assert_eq!(
-        dispatch(json!({"op":"track","permissions":[{"id":"camera"}]})),
+        serde_json::to_value(&before).unwrap(),
         json!({"values":[{"permission":{"id":"camera"},"result":{"kind":"supported","value":"unknown"}}]})
     );
     assert_eq!(
-        dispatch(json!({"op":"get","permission":{"id":"microphone"}})),
-        json!(null)
-    );
-    assert_eq!(
-        dispatch(json!({"op":"begin","permission":{"id":"microphone"}})),
-        json!({"token":null})
-    );
-    for input in [
-        json!({"op":"snapshot","extra":0}),
-        json!({"op":"track","permissions":[],"extra":0}),
-        json!({"op":"apply","updates":[],"cancelled":null}),
-        json!({"op":"apply","updates":[{"permission":{"id":"camera"},"token":1,"result":{"kind":"supported","value":"granted"},"extra":1}],"cancelled":false}),
-        json!({"op":"apply","updates":[],"cancelled":false,"permission":{"id":"camera"}}),
-    ] {
-        assert!(
-            parse_store(&serde_json::to_vec(&input).unwrap()).is_err(),
-            "{input}"
-        );
-    }
-    let before = store.snapshot();
-    assert_eq!(
-        store.track(&vec![permission("camera"); MAX_PERMISSIONS + 1]),
+        store.track(&vec![camera; MAX_PERMISSIONS + 1]),
         Err(Error::LimitExceeded)
     );
     assert_eq!(store.snapshot(), before);
+}
+
+#[test]
+fn update_serde_rejects_unknown_fields() {
+    let invalid = json!({
+        "permission": {"id":"camera"},
+        "token": 1,
+        "result": {"kind":"supported","value":"granted"},
+        "extra": 1
+    });
+    assert!(serde_json::from_value::<Update>(invalid).is_err());
 }

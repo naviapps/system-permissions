@@ -2,7 +2,7 @@ use crate::metadata::{BuiltIn, built_in_metadata};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub(crate) const MAX_TEXT: usize = 1024;
+const MAX_TEXT: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,7 +96,7 @@ pub(crate) fn text_valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= MAX_TEXT && !s.chars().any(char::is_control)
 }
 
-pub(crate) fn validate_usage_description_keys(keys: &[String]) -> Result<(), Error> {
+fn validate_usage_description_keys(keys: &[String]) -> Result<(), Error> {
     if keys.len() > 64 {
         return Err(Error::LimitExceeded);
     }
@@ -113,7 +113,7 @@ pub(crate) fn unique_usage_keys(keys: &[String]) -> impl Iterator<Item = &String
 }
 
 // Optional means absent; explicit null is a malformed payload rather than absence.
-pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

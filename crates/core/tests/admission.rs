@@ -335,68 +335,21 @@ fn scoped_admission_does_not_reserve_isolated_invalid_or_cancelled_work() {
 }
 
 #[test]
-fn admission_and_finish_wire_shapes_preserve_typed_errors_and_token_values() {
-    let mut store = Store::new();
-    store.track(&[permission("camera")]).unwrap();
-    for (input, expected) in [
-        (
-            json!({"op":"admit","permission":{"id":"camera"},"kind":"request"}),
-            json!({"token":1}),
-        ),
-        (
-            json!({"op":"admit","permission":{"id":"camera"},"kind":"refresh"}),
-            json!({"token":null}),
-        ),
-        (json!({"op":"admitAllRefreshes"}), json!([])),
-        (
-            json!({"op":"admitScoped","permission":{"id":"camera"},"options":{"kind":"photos","photoAccessLevel":"addOnly"},"kind":"request","cancelled":false}),
-            json!({"kind":"invalidOptions"}),
-        ),
-        (
-            json!({"op":"finish","token":999}),
-            json!({"finished":false}),
-        ),
-        (json!({"op":"finish","token":1}), json!({"finished":true})),
-        (
-            json!({"op":"admit","permission":{"id":"camera"},"kind":"refresh"}),
-            json!({"token":2}),
-        ),
-        (
-            json!({"op":"admit","permission":{"id":"microphone"},"kind":"request"}),
-            json!({"token":null}),
-        ),
-        (
-            json!({"op":"admitAllRefreshes"}),
-            json!([{"index":0,"token":3}]),
-        ),
+fn work_kind_serde_accepts_only_its_canonical_strings() {
+    for (kind, spelling) in [
+        (WorkKind::Refresh, "refresh"),
+        (WorkKind::Request, "request"),
     ] {
-        assert_eq!(
-            store
-                .dispatch(parse_store(&serde_json::to_vec(&input).unwrap()).unwrap())
-                .unwrap(),
-            expected
-        );
+        let value = json!(spelling);
+        assert_eq!(serde_json::to_value(kind).unwrap(), value);
+        assert_eq!(serde_json::from_value::<WorkKind>(value).unwrap(), kind);
     }
-    for input in [
-        json!({"op":"admit","permission":{"id":"camera"}}),
-        json!({"op":"admit","permission":{"id":"camera"},"kind":"query"}),
-        json!({"op":"admit","permission":{"id":"camera"},"kind":null}),
-        json!({"op":"admit","permission":{"id":"camera"},"kind":0}),
-        json!({"op":"admit","permission":{"id":"camera"},"kind":{"refresh":null}}),
-        json!({"op":"admit","permission":{"id":"camera"},"kind":"request","extra":true}),
-        json!({"op":"admitAllRefreshes","extra":true}),
-        json!({"op":"finish","token":1,"permission":{"id":"camera"}}),
-        json!({"op":"finish","token":null}),
+    for value in [
+        json!("query"),
+        json!(null),
+        json!(0),
+        json!({"refresh":null}),
     ] {
-        assert_eq!(
-            parse_store(&serde_json::to_vec(&input).unwrap()).unwrap_err(),
-            Error::InvalidJson
-        );
+        assert!(serde_json::from_value::<WorkKind>(value).is_err());
     }
-    assert_eq!(
-        store.dispatch(StoreRequest::Finish { token: 0 }),
-        Err(Error::InvalidToken)
-    );
-    assert_eq!(serde_json::to_value(WorkKind::Refresh).unwrap(), "refresh");
-    assert_eq!(serde_json::to_value(WorkKind::Request).unwrap(), "request");
 }

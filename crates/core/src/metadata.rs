@@ -195,14 +195,6 @@ pub fn admit_access(
         }
         Err(error) => return Err(error),
     };
-    Ok(access_decision(metadata, request, options))
-}
-
-fn access_decision(
-    metadata: MetadataProjection<'_>,
-    request: bool,
-    options: Option<&Options>,
-) -> AccessAdmission {
     let capability = metadata.capability;
     let supported = if request {
         capability.supports_request
@@ -210,15 +202,15 @@ fn access_decision(
         capability.supports_status_check
     };
     if supported {
-        AccessAdmission::Proceed {
+        Ok(AccessAdmission::Proceed {
             options: options.cloned().unwrap_or(metadata.default_options),
-        }
+        })
     } else {
-        AccessAdmission::Complete {
+        Ok(AccessAdmission::Complete {
             result: PermissionResult::Unsupported {
                 capability: capability.owned(),
             },
-        }
+        })
     }
 }
 
@@ -248,66 +240,13 @@ pub fn admit_settings(
         }
         Err(error) => return Err(error),
     };
-    Ok(settings_decision(capability))
-}
-
-fn settings_decision(capability: CapabilityProjection<'_>) -> SettingsAdmission {
     let capability = capability.owned();
     if capability.system_settings_url.is_none() {
-        return SettingsAdmission::Complete {
+        return Ok(SettingsAdmission::Complete {
             result: SettingsResult::Unsupported { capability },
-        };
+        });
     }
-    SettingsAdmission::Open { capability }
-}
-
-/// The host can select a platform after the request passes validation.
-#[derive(Serialize)]
-pub(crate) struct PlatformAdmissions<T> {
-    permission: Descriptor,
-    macos: T,
-    windows: T,
-}
-
-fn admit_platforms<T>(
-    permission: &Descriptor,
-    options: Option<&Options>,
-    decide: impl Fn(MetadataProjection<'_>) -> T,
-) -> Result<PlatformAdmissions<T>, Error> {
-    let specified = options.unwrap_or(&Options::None);
-    let kind = specified.validate_descriptor(permission)?;
-    Ok(PlatformAdmissions {
-        permission: permission.canonicalized(),
-        macos: decide(project_validated_metadata(
-            &kind,
-            Platform::Macos,
-            specified,
-        )),
-        windows: decide(project_validated_metadata(
-            &kind,
-            Platform::Windows,
-            specified,
-        )),
-    })
-}
-
-pub(crate) fn admit_access_on_platforms(
-    permission: &Descriptor,
-    request: bool,
-    options: Option<&Options>,
-) -> Result<PlatformAdmissions<AccessAdmission>, Error> {
-    admit_platforms(permission, options, |metadata| {
-        access_decision(metadata, request, options)
-    })
-}
-
-pub(crate) fn admit_settings_on_platforms(
-    permission: &Descriptor,
-    options: Option<&Options>,
-) -> Result<PlatformAdmissions<SettingsAdmission>, Error> {
-    admit_platforms(permission, options, |metadata| {
-        settings_decision(metadata.capability)
-    })
+    Ok(SettingsAdmission::Open { capability })
 }
 
 /// Platform-specific capability, never an observed authorization state.
@@ -327,13 +266,6 @@ pub fn metadata(
         usage_description_keys,
         capability: projection.capability.owned(),
     })
-}
-
-pub(crate) fn default_options(
-    permission: &Descriptor,
-    platform: Platform,
-) -> Result<Options, Error> {
-    Ok(default_options_for(&permission.validate()?, platform))
 }
 
 pub(crate) fn default_options_for(kind: &DescriptorKind<'_>, platform: Platform) -> Options {

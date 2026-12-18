@@ -2,39 +2,36 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use system_permissions::*;
 
-fn query(value: Value) -> Result<Value, Error> {
-    call(&serde_json::to_vec(&value).unwrap())
-}
 fn descriptor(value: Value) -> Descriptor {
     serde_json::from_value(value).unwrap()
 }
-fn custom(id: &str) -> Value {
-    json!({"id":id,"custom":{
+
+fn built_in(id: &str) -> Descriptor {
+    if id == "automation" {
+        descriptor(json!({"id":id,"targetApplication":"com.apple.TextEdit"}))
+    } else {
+        Descriptor::built_in(id).unwrap()
+    }
+}
+
+fn custom(id: &str) -> Descriptor {
+    descriptor(json!({"id":id,"custom":{
         "capability":{"supportsStatusCheck":true,"supportsRequest":false,"requiresRelaunch":false},
         "usageDescriptionKeys":["NSCameraUsageDescription"]
-    }})
+    }}))
 }
 
 #[test]
-fn built_ins_include_event_posting_and_omit_unscoped_automation() {
+fn built_ins_are_unique_and_automation_requires_a_target() {
     assert_eq!(BUILT_IN_IDS.len(), 25);
+    assert_eq!(BUILT_IN_IDS.first(), Some(&"accessibility"));
     assert_eq!(BUILT_IN_IDS.last(), Some(&"event_posting"));
-    let values = query(json!({"op":"builtIns"})).unwrap();
-    let descriptors: Vec<Descriptor> = serde_json::from_value(values).unwrap();
-    assert_eq!(descriptors.len(), 24);
-    assert_eq!(descriptors[0].id, "accessibility");
-    assert_eq!(descriptors.last().unwrap().id, "event_posting");
-    assert_eq!(
-        descriptors
-            .iter()
-            .map(|descriptor| &descriptor.id)
-            .collect::<std::collections::HashSet<_>>()
-            .len(),
-        descriptors.len()
-    );
-    for descriptor in descriptors {
-        assert_ne!(descriptor.id, "automation");
-        assert_eq!(descriptor.validated().unwrap(), descriptor);
+    let ids: std::collections::HashSet<_> = BUILT_IN_IDS.iter().collect();
+    assert_eq!(ids.len(), BUILT_IN_IDS.len());
+    for id in BUILT_IN_IDS {
+        let permission = built_in(id);
+        assert_eq!(permission.id, id);
+        assert_eq!(permission.validated().unwrap(), permission);
     }
     assert_eq!(
         Descriptor::built_in("automation"),
@@ -43,119 +40,36 @@ fn built_ins_include_event_posting_and_omit_unscoped_automation() {
 }
 
 #[test]
-fn default_option_projection_matches_full_metadata() {
-    let built_ins = query(json!({"op":"builtIns"})).unwrap();
-    let additional = [
-        json!({"id":"automation","targetApplication":"com.apple.TextEdit"}),
-        custom("com.example.permission"),
-        json!({"id":"automation"}),
-    ];
-    for permission in built_ins.as_array().unwrap().iter().chain(&additional) {
-        for platform in ["macos", "windows"] {
-            let metadata =
-                query(json!({"op":"metadata", "platform":platform, "permission":permission}));
-            let projected =
-                query(json!({"op":"defaultOptions", "platform":platform, "permission":permission}));
-            assert_eq!(
-                projected,
-                metadata.map(|value| value["defaultOptions"].clone())
-            );
-        }
-    }
-}
-
-#[test]
-fn admission_before_platform_selection_matches_each_direct_decision() {
-    let built_ins = query(json!({"op":"builtIns"})).unwrap();
-    let mut custom = custom("com.example.permission");
-    custom["custom"]["usageDescriptionKeys"] = json!(["First", "Second", "First"]);
-    let additional = [
-        json!({"id":"automation","targetApplication":"com.apple.TextEdit"}),
-        custom,
-        json!({"id":"automation"}),
-    ];
-    for permission in built_ins.as_array().unwrap().iter().chain(&additional) {
-        for options in [
-            None,
-            Some(json!({"kind":"none"})),
-            Some(json!({"kind":"photos","photoAccessLevel":"addOnly"})),
-            Some(json!({"kind":"notifications","notificationOptions":u64::MAX})),
-        ] {
-            let mut input = json!({"permission":permission});
-            if let Some(options) = &options {
-                input["options"] = options.clone();
-            }
-            for (op, request) in [
-                ("admitAccess", Some(false)),
-                ("admitAccess", Some(true)),
-                ("admitSettings", None),
-            ] {
-                let mut command = input.clone();
-                command["op"] = json!(op);
-                if let Some(request) = request {
-                    command["request"] = json!(request);
-                }
-                let expected = query(json!({"op":"validateDescriptor", "permission":permission}))
-                    .and_then(|canonical| {
-                        if let Some(options) = &options {
-                            query(json!({"op":"validateOptions", "permission":permission, "options":options}))?;
-                        }
-                        let decide = |platform| {
-                            let mut request = command.clone();
-                            request["platform"] = json!(platform);
-                            query(request)
-                        };
-                        Ok(json!({"permission":canonical, "macos":decide("macos")?, "windows":decide("windows")?}))
-                    });
-                assert_eq!(query(command.clone()), expected, "{command}");
-            }
-        }
-    }
-}
-
-#[test]
 fn custom_identifier_reasons_and_precedence_match_the_original_contract() {
-    let cases = [
-        ("", "empty"),
-        ("camera", "reserved"),
-        ("custom", "missingNamespace"),
-        ("custom.", "emptySegment"),
-        ("custom..permission", "emptySegment"),
-        ("custom.-permission", "invalidSegmentBoundary"),
-        ("custom.permission_", "invalidSegmentBoundary"),
-        ("custom.permission-", "invalidSegmentBoundary"),
-        ("Com.Example", "invalidCharacter"),
-        ("custom/permission", "invalidCharacter"),
-        ("com.é", "invalidCharacter"),
-        (" custom.id", "invalidCharacter"),
-    ];
-    for (identifier, reason) in cases {
-        assert_eq!(
-            query(json!({"op":"validateIdentifier","identifier":identifier})).unwrap(),
-            json!({"error":reason})
-        );
+    use IdentifierValidationError::*;
+    for (id, reason) in [
+        ("", Empty),
+        ("camera", Reserved),
+        ("custom", MissingNamespace),
+        ("custom.", EmptySegment),
+        ("custom..permission", EmptySegment),
+        ("custom.-permission", InvalidSegmentBoundary),
+        ("custom.permission_", InvalidSegmentBoundary),
+        ("custom.permission-", InvalidSegmentBoundary),
+        ("Com.Example", InvalidCharacter),
+        ("custom/permission", InvalidCharacter),
+        ("com.é", InvalidCharacter),
+        (" custom.id", InvalidCharacter),
+    ] {
+        assert_eq!(validate_identifier(id), Some(reason), "{id:?}");
     }
     for id in BUILT_IN_IDS {
-        assert_eq!(
-            validate_identifier(id),
-            Some(IdentifierValidationError::Reserved)
-        );
+        assert_eq!(validate_identifier(id), Some(Reserved));
     }
     for id in ["com.example.permission", "custom.permission_1-alpha", "1.2"] {
-        assert_eq!(
-            query(json!({"op":"validateIdentifier","identifier":id})).unwrap(),
-            json!({})
-        );
+        assert_eq!(validate_identifier(id), None, "{id:?}");
     }
 }
 
 #[test]
 fn descriptors_require_targeted_automation_and_reject_mixed_payloads() {
-    let target = json!({"id":"automation","targetApplication":"com.apple.TextEdit"});
-    assert_eq!(
-        query(json!({"op":"validateDescriptor","permission":target})).unwrap(),
-        target
-    );
+    let target = built_in("automation");
+    assert_eq!(target.validated().unwrap(), target);
     for bad in [
         "",
         "com..apple",
@@ -168,40 +82,52 @@ fn descriptors_require_targeted_automation_and_reject_mixed_payloads() {
         "com.apple.\nSafari",
         "com.example.\u{212a}eyboard",
     ] {
-        assert!(query(json!({"op":"validateDescriptor","permission":{"id":"automation","targetApplication":bad}})).is_err(), "{bad:?}");
+        let mut target = target.clone();
+        target.target_application = Some(bad.into());
+        assert_eq!(
+            target.validated(),
+            Err(Error::InvalidTargetApplication),
+            "{bad:?}"
+        );
     }
+    let host = custom("com.test.camera").custom.unwrap();
     for value in [
         json!({"id":"missing"}),
         json!({"id":"camera","targetApplication":"com.apple.Safari"}),
-        json!({"id":"camera","custom":custom("com.test.camera")["custom"]}),
-        json!({"id":"automation","targetApplication":"com.apple.Safari","custom":custom("com.test.camera")["custom"]}),
+        json!({"id":"camera","custom":host}),
+        json!({"id":"automation","targetApplication":"com.apple.Safari","custom":host}),
         json!({"id":"com.test.custom"}),
-        json!({"id":"com.test.custom","targetApplication":"com.apple.Safari","custom":custom("com.test.camera")["custom"]}),
+        json!({"id":"com.test.custom","targetApplication":"com.apple.Safari","custom":host}),
     ] {
-        assert!(query(json!({"op":"validateDescriptor","permission":value})).is_err());
+        assert!(descriptor(value).validated().is_err());
     }
+    assert_eq!(
+        descriptor(json!({"id":"x".repeat(1025)})).validated(),
+        Err(Error::LimitExceeded)
+    );
 }
 
 #[test]
 fn custom_metadata_is_host_owned_and_canonical_usage_keys_preserve_first_order() {
     let mut permission = custom("com.example.permission");
-    permission["custom"]["usageDescriptionKeys"] = json!([
+    permission.custom.as_mut().unwrap().usage_description_keys = [
         "NSCameraUsageDescription",
         "HostUsageKey",
-        "NSCameraUsageDescription"
-    ]);
-    let canonical = query(json!({"op":"validateDescriptor","permission":permission})).unwrap();
+        "NSCameraUsageDescription",
+    ]
+    .map(String::from)
+    .into();
+    let canonical = permission.validated().unwrap().custom.unwrap();
     assert_eq!(
-        canonical["custom"]["usageDescriptionKeys"],
-        json!(["NSCameraUsageDescription", "HostUsageKey"])
+        canonical.usage_description_keys,
+        ["NSCameraUsageDescription", "HostUsageKey"]
     );
-    for platform in ["macos", "windows"] {
-        let metadata =
-            query(json!({"op":"metadata","permission":permission,"platform":platform})).unwrap();
-        assert_eq!(metadata["capability"], canonical["custom"]["capability"]);
+    for platform in [Platform::Macos, Platform::Windows] {
+        let metadata = metadata(&permission, platform, None).unwrap();
+        assert_eq!(metadata.capability, canonical.capability);
         assert_eq!(
-            metadata["usageDescriptionKeys"],
-            canonical["custom"]["usageDescriptionKeys"]
+            metadata.usage_description_keys,
+            canonical.usage_description_keys
         );
     }
     for url in [
@@ -211,58 +137,60 @@ fn custom_metadata_is_host_owned_and_canonical_usage_keys_preserve_first_order()
         "x-test:",
         "x-test:bad settings",
     ] {
-        let mut bad = permission.clone();
-        bad["custom"]["capability"]["systemSettingsUrl"] = json!(url);
-        assert!(query(json!({"op":"validateDescriptor","permission":bad})).is_err());
+        permission
+            .custom
+            .as_mut()
+            .unwrap()
+            .capability
+            .system_settings_url = Some(url.into());
+        assert_eq!(permission.validated(), Err(Error::InvalidDescriptor));
     }
 }
 
 #[test]
 fn usage_description_keys_preserve_exact_text_order_and_bounds() {
-    let canonical = json!([
-        "HostUsageKey",
-        "Fixture\u{e9}",
-        "Fixturee\u{301}",
-        "Fixture😀"
-    ]);
-    let keys = json!([
-        "HostUsageKey",
-        "Fixture\u{e9}",
-        "Fixturee\u{301}",
-        "HostUsageKey",
-        "Fixture😀"
-    ]);
-    assert_eq!(
-        query(json!({"op":"validateUsageDescriptionKeys","keys":keys})),
-        Ok(canonical.clone())
-    );
-
     let mut permission = custom("com.example.permission");
-    permission["custom"]["usageDescriptionKeys"] = keys;
-    assert_eq!(
-        query(json!({"op":"validateDescriptor","permission":permission})).unwrap()["custom"]["usageDescriptionKeys"],
-        canonical
-    );
-    assert_eq!(
-        query(json!({"op":"validateUsageDescriptionKeys","keys":[]})),
-        Ok(json!([]))
-    );
-
-    for (input, expected) in [
-        (json!(vec!["HostUsageKey"; 64]), Ok(json!(["HostUsageKey"]))),
-        (json!(vec!["HostUsageKey"; 65]), Err(Error::LimitExceeded)),
-        (json!(["é".repeat(512)]), Ok(json!(["é".repeat(512)]))),
-        (json!(["é".repeat(513)]), Err(Error::InvalidDescriptor)),
-        (json!([""]), Err(Error::InvalidDescriptor)),
-        (json!([" HostUsageKey"]), Err(Error::InvalidDescriptor)),
+    for (keys, expected) in [
         (
-            json!(["HostUsageKey\u{00a0}"]),
+            [
+                "HostUsageKey",
+                "Fixture\u{e9}",
+                "Fixturee\u{301}",
+                "HostUsageKey",
+                "Fixture😀",
+            ]
+            .map(String::from)
+            .into(),
+            Ok([
+                "HostUsageKey",
+                "Fixture\u{e9}",
+                "Fixturee\u{301}",
+                "Fixture😀",
+            ]
+            .map(String::from)
+            .into()),
+        ),
+        (vec![], Ok(vec![])),
+        (
+            vec!["HostUsageKey".into(); 64],
+            Ok(vec!["HostUsageKey".into()]),
+        ),
+        (vec!["HostUsageKey".into(); 65], Err(Error::LimitExceeded)),
+        (vec!["é".repeat(512)], Ok(vec!["é".repeat(512)])),
+        (vec!["é".repeat(513)], Err(Error::InvalidDescriptor)),
+        (vec!["".into()], Err(Error::InvalidDescriptor)),
+        (vec![" HostUsageKey".into()], Err(Error::InvalidDescriptor)),
+        (
+            vec!["HostUsageKey\u{00a0}".into()],
             Err(Error::InvalidDescriptor),
         ),
-        (json!(["Host\nUsageKey"]), Err(Error::InvalidDescriptor)),
+        (vec!["Host\nUsageKey".into()], Err(Error::InvalidDescriptor)),
     ] {
+        permission.custom.as_mut().unwrap().usage_description_keys = keys;
         assert_eq!(
-            query(json!({"op":"validateUsageDescriptionKeys","keys":input})),
+            permission
+                .validated()
+                .map(|value| value.custom.unwrap().usage_description_keys),
             expected
         );
     }
@@ -270,13 +198,22 @@ fn usage_description_keys_preserve_exact_text_order_and_bounds() {
 
 #[test]
 fn usage_description_key_json_rejects_unpaired_surrogates() {
-    for key in [r"Host\uD800", r"Host\uDC00"] {
-        let input = format!(r#"{{"op":"validateUsageDescriptionKeys","keys":["{key}"]}}"#);
-        assert_eq!(call(input.as_bytes()), Err(Error::InvalidJson));
+    let parse = |keys: &str| {
+        let input = format!(
+            r#"{{"id":"com.example.permission","custom":{{"capability":{{"supportsStatusCheck":true,"supportsRequest":false,"requiresRelaunch":false}},"usageDescriptionKeys":{keys}}}}}"#
+        );
+        serde_json::from_str::<Descriptor>(&input)
+    };
+    for keys in [r#"["Host\uD800"]"#, r#"["Host\uDC00"]"#] {
+        assert!(parse(keys).is_err());
     }
+    let permission = parse(r#"["Host\uFFFD","Host\uD83D\uDE00"]"#)
+        .unwrap()
+        .validated()
+        .unwrap();
     assert_eq!(
-        call(br#"{"op":"validateUsageDescriptionKeys","keys":["Host\uFFFD","Host\uD83D\uDE00"]}"#),
-        Ok(json!(["Host\u{fffd}", "Host😀"]))
+        permission.custom.unwrap().usage_description_keys,
+        ["Host\u{fffd}", "Host😀"]
     );
 }
 
@@ -322,11 +259,7 @@ fn macos_metadata_keeps_settings_support_usage_and_relaunch_contracts() {
         "notifications",
     ];
     for id in BUILT_IN_IDS {
-        let permission = if id == "automation" {
-            descriptor(json!({"id":id,"targetApplication":"com.apple.Safari"}))
-        } else {
-            Descriptor::built_in(id).unwrap()
-        };
+        let permission = built_in(id);
         let value = metadata(&permission, Platform::Macos, None).unwrap();
         assert!(
             value
@@ -386,11 +319,7 @@ fn macos_metadata_keeps_settings_support_usage_and_relaunch_contracts() {
 #[test]
 fn windows_does_not_invent_macos_authorization_or_usage_descriptions() {
     for id in BUILT_IN_IDS {
-        let permission = if id == "automation" {
-            descriptor(json!({"id":id,"targetApplication":"com.apple.TextEdit"}))
-        } else {
-            Descriptor::built_in(id).unwrap()
-        };
+        let permission = built_in(id);
         let value = metadata(&permission, Platform::Windows, None).unwrap();
         assert!(value.usage_description_keys.is_empty());
         assert!(!value.capability.requires_relaunch);
@@ -411,71 +340,80 @@ fn windows_does_not_invent_macos_authorization_or_usage_descriptions() {
             "{id}"
         );
         assert!(!value.capability.supports_request, "{id}");
-        let expected = json!({"result":{"kind":"unsupported","capability":value.capability}});
         assert_eq!(
-            query(
-                json!({"op":"admitAccess","platform":"windows","request":true,"permission":permission})
-            ),
-            Ok(expected),
+            admit_access(&permission, Platform::Windows, true, None),
+            Ok(AccessAdmission::Complete {
+                result: PermissionResult::Unsupported {
+                    capability: value.capability
+                },
+            }),
             "{id}"
         );
     }
 }
 
 #[test]
-fn direct_admission_matches_the_existing_metadata_decisions() {
-    let mut descriptors: Vec<Value> = BUILT_IN_IDS
-        .iter()
-        .map(|&id| {
-            if id == "automation" {
-                json!({"id":id,"targetApplication":"com.example.Editor"})
-            } else {
-                json!({"id":id})
-            }
-        })
-        .collect();
+fn direct_admission_agrees_with_platform_metadata() {
+    let mut descriptors: Vec<_> = BUILT_IN_IDS.iter().map(|&id| built_in(id)).collect();
     for (status, request) in [(true, false), (false, true), (false, false), (true, true)] {
         let mut permission = custom("com.example.access");
-        permission["custom"]["capability"] = json!({
-            "supportsStatusCheck":status, "supportsRequest":request,
-            "systemSettingsUrl":"app-settings:privacy", "requiresRelaunch":true
-        });
+        permission.custom.as_mut().unwrap().capability = Capability {
+            supports_status_check: status,
+            supports_request: request,
+            system_settings_url: Some("app-settings:privacy".into()),
+            requires_relaunch: true,
+        };
         descriptors.push(permission);
     }
     let option_cases = [
         None,
-        Some(json!({"kind":"none"})),
-        Some(json!({"kind":"notifications","notificationOptions":u64::MAX})),
-        Some(json!({"kind":"photos","photoAccessLevel":"addOnly"})),
+        Some(Options::None),
+        Some(Options::Notifications {
+            notification_options: u64::MAX,
+        }),
+        Some(Options::Photos {
+            photo_access_level: PhotoAccessLevel::AddOnly,
+        }),
     ];
-    for platform in ["macos", "windows"] {
+    for platform in [Platform::Macos, Platform::Windows] {
         for permission in &descriptors {
             for options in &option_cases {
-                let mut metadata_request =
-                    json!({"op":"metadata","platform":platform,"permission":permission});
-                if let Some(options) = options {
-                    metadata_request["options"] = options.clone();
-                }
-                let metadata = query(metadata_request.clone());
-                for (request, capability_key) in
-                    [(false, "supportsStatusCheck"), (true, "supportsRequest")]
-                {
+                let metadata = metadata(permission, platform, options.as_ref());
+                for request in [false, true] {
                     let expected = match &metadata {
-                        Err(Error::InvalidOptions) => {
-                            json!({"result":{"kind":"failed","error":"invalidOptions"}})
-                        }
-                        Ok(metadata) if metadata["capability"][capability_key] == true => {
-                            json!({"options":options.as_ref().unwrap_or(&metadata["defaultOptions"])})
-                        }
-                        Ok(metadata) => {
-                            json!({"result":{"kind":"unsupported","capability":metadata["capability"]}})
+                        Err(Error::InvalidOptions) => AccessAdmission::Complete {
+                            result: PermissionResult::Failed {
+                                error: OperationError::InvalidOptions,
+                            },
+                        },
+                        Ok(data) => {
+                            let supported = if request {
+                                data.capability.supports_request
+                            } else {
+                                data.capability.supports_status_check
+                            };
+                            if supported {
+                                AccessAdmission::Proceed {
+                                    options: options
+                                        .as_ref()
+                                        .unwrap_or(&data.default_options)
+                                        .clone(),
+                                }
+                            } else {
+                                AccessAdmission::Complete {
+                                    result: PermissionResult::Unsupported {
+                                        capability: data.capability.clone(),
+                                    },
+                                }
+                            }
                         }
                         Err(error) => panic!("unexpected metadata error: {error}"),
                     };
-                    let mut command = metadata_request.clone();
-                    command["op"] = json!("admitAccess");
-                    command["request"] = json!(request);
-                    assert_eq!(query(command.clone()), Ok(expected), "{command}");
+                    assert_eq!(
+                        admit_access(permission, platform, request, options.as_ref()),
+                        Ok(expected),
+                        "{platform:?} {permission:?} {request} {options:?}"
+                    );
                 }
             }
         }
@@ -483,72 +421,63 @@ fn direct_admission_matches_the_existing_metadata_decisions() {
 }
 
 #[test]
-fn direct_admission_keeps_descriptor_errors_and_rejects_null_options() {
+fn direct_access_and_settings_preserve_descriptor_errors_before_option_errors() {
+    let permission = descriptor(json!({"id":"automation"}));
+    let options = Options::Photos {
+        photo_access_level: PhotoAccessLevel::AddOnly,
+    };
     assert_eq!(
-        query(
-            json!({"op":"admitAccess","platform":"macos","request":false,
-            "permission":{"id":"automation"},"options":{"kind":"photos","photoAccessLevel":"addOnly"}})
-        ),
+        admit_access(&permission, Platform::Macos, false, Some(&options)),
         Err(Error::InvalidTargetApplication)
     );
     assert_eq!(
-        query(
-            json!({"op":"admitAccess","platform":"windows","request":true,
-            "permission":{"id":"camera"},"options":null})
-        ),
-        Err(Error::InvalidJson)
+        admit_settings(&permission, Platform::Macos, Some(&options)),
+        Err(Error::InvalidTargetApplication)
     );
 }
 
 #[test]
-fn settings_admission_resolves_each_platform_and_preserves_descriptor_errors() {
-    for platform in ["macos", "windows"] {
+fn settings_admission_uses_platform_and_host_capabilities() {
+    for platform in [Platform::Macos, Platform::Windows] {
         for id in BUILT_IN_IDS {
-            let permission = if id == "automation" {
-                json!({"id":id,"targetApplication":"com.example.Editor"})
+            let permission = built_in(id);
+            let capability = metadata(&permission, platform, None).unwrap().capability;
+            let expected = if capability.system_settings_url.is_some() {
+                SettingsAdmission::Open { capability }
             } else {
-                json!({"id":id})
-            };
-            let metadata =
-                query(json!({"op":"metadata","platform":platform,"permission":permission}))
-                    .unwrap();
-            let capability = &metadata["capability"];
-            let expected = if capability.get("systemSettingsUrl").is_some() {
-                json!({"capability":capability})
-            } else {
-                json!({"result":{"kind":"unsupported","capability":capability}})
+                SettingsAdmission::Complete {
+                    result: SettingsResult::Unsupported { capability },
+                }
             };
             assert_eq!(
-                query(json!({"op":"admitSettings","platform":platform,"permission":permission})),
+                admit_settings(&permission, platform, None),
                 Ok(expected),
-                "{platform} {id}"
+                "{platform:?} {id}"
             );
         }
     }
-    let options = json!({"kind":"photos","photoAccessLevel":"addOnly"});
+    let options = Options::Photos {
+        photo_access_level: PhotoAccessLevel::AddOnly,
+    };
     assert_eq!(
-        query(
-            json!({"op":"admitSettings","platform":"windows","permission":{"id":"accessibility"},"options":options})
+        admit_settings(
+            &built_in("accessibility"),
+            Platform::Windows,
+            Some(&options)
         ),
-        Ok(json!({"result":{"kind":"failed","error":"invalidOptions"}}))
-    );
-    assert_eq!(
-        query(
-            json!({"op":"admitSettings","platform":"macos","permission":{"id":"automation"},"options":options})
-        ),
-        Err(Error::InvalidTargetApplication)
-    );
-    assert_eq!(
-        query(
-            json!({"op":"admitSettings","platform":"macos","permission":{"id":"photos"},"options":null})
-        ),
-        Err(Error::InvalidJson)
+        Ok(SettingsAdmission::Complete {
+            result: SettingsResult::Failed {
+                error: OperationError::InvalidOptions
+            },
+        })
     );
     let mut permission = custom("com.example.settings");
-    permission["custom"]["capability"]["systemSettingsUrl"] = json!("app-settings:privacy");
+    let capability = &mut permission.custom.as_mut().unwrap().capability;
+    capability.system_settings_url = Some("app-settings:privacy".into());
+    let capability = capability.clone();
     assert_eq!(
-        query(json!({"op":"admitSettings","platform":"windows","permission":permission})),
-        Ok(json!({"capability":permission["custom"]["capability"]}))
+        admit_settings(&permission, Platform::Windows, None),
+        Ok(SettingsAdmission::Open { capability })
     );
 }
 
@@ -586,51 +515,50 @@ fn notification_options_preserve_all_shared_unsigned_wire_values() {
         .map(|value| value.raw_value)
         .chain(fixture.raw_masks);
     for mask in masks {
-        let options = json!({"kind":"notifications","notificationOptions":mask});
-        let validated =
-            query(json!({"op":"validateOptions","permission":notifications,"options":options}));
-        assert_eq!(validated, Ok(options), "notification mask {mask}");
+        let payload = json!({"kind":"notifications","notificationOptions":mask});
+        let options: Options = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(
+            options,
+            Options::Notifications {
+                notification_options: mask
+            }
+        );
+        assert_eq!(options.validate_for(&notifications), Ok(()));
+        assert_eq!(serde_json::to_value(&options).unwrap(), payload);
     }
 }
 
 #[test]
 fn option_metadata_uses_photo_specific_keys() {
-    for level in ["readWrite", "addOnly"] {
-        let value = query(json!({"op":"metadata","platform":"macos","permission":{"id":"photos"},"options":{"kind":"photos","photoAccessLevel":level}})).unwrap();
-        let key = if level == "addOnly" {
-            "NSPhotoLibraryAddUsageDescription"
-        } else {
-            "NSPhotoLibraryUsageDescription"
+    let photos = built_in("photos");
+    for (level, key) in [
+        (
+            PhotoAccessLevel::ReadWrite,
+            "NSPhotoLibraryUsageDescription",
+        ),
+        (
+            PhotoAccessLevel::AddOnly,
+            "NSPhotoLibraryAddUsageDescription",
+        ),
+    ] {
+        let options = Options::Photos {
+            photo_access_level: level,
         };
-        assert_eq!(value["usageDescriptionKeys"], json!([key]));
+        let value = metadata(&photos, Platform::Macos, Some(&options)).unwrap();
+        assert_eq!(value.usage_description_keys, [key]);
         assert_eq!(
-            value["defaultOptions"],
-            json!({"kind":"photos","photoAccessLevel":"readWrite"})
+            value.default_options,
+            Options::Photos {
+                photo_access_level: PhotoAccessLevel::ReadWrite
+            }
         );
     }
-    assert_eq!(
-        query(
-            json!({"op":"validateOptions","permission":{"id":"camera"},"options":{"kind":"none"}})
-        )
-        .unwrap(),
-        json!({"kind":"none"})
-    );
-    assert_eq!(
-        query(
-            json!({"op":"validateOptions","permission":{"id":"photos"},"options":{"kind":"notifications","notificationOptions":7}})
-        ),
-        Err(Error::InvalidOptions)
-    );
 }
 
 #[test]
 fn option_payloads_only_apply_to_their_own_permission_domain() {
     for id in BUILT_IN_IDS {
-        let permission = if id == "automation" {
-            descriptor(json!({"id":id,"targetApplication":"com.apple.TextEdit"}))
-        } else {
-            Descriptor::built_in(id).unwrap()
-        };
+        let permission = built_in(id);
         for (options, domain) in [
             (Options::None, None),
             (
@@ -661,37 +589,27 @@ fn option_payloads_only_apply_to_their_own_permission_domain() {
 }
 
 #[test]
-fn malformed_unknown_duplicate_null_and_mismatched_payloads_are_rejected() {
+fn typed_inputs_reject_malformed_json_fields_and_values() {
     for input in [
-        r#"{"op":"builtIns","extra":true}"#,
-        r#"{"op":"builtIns","permission":{"id":"camera"}}"#,
-        r#"{"op":"builtIns","op":"builtIns"}"#,
-        r#"{"op":"validateDescriptor","permission":{"id":"camera","id":"microphone"}}"#,
-        r#"{"op":"validateDescriptor","permission":{"id":"camera","targetApplication":null}}"#,
-        r#"{"op":"validateDescriptor","permission":{"id":"camera","custom":null}}"#,
-        r#"{"op":"validateDescriptor","permission":{"id":"camera","extra":1}}"#,
-        r#"{"op":"metadata","platform":"linux","permission":{"id":"camera"}}"#,
-        r#"{"op":"metadata","platform":"macos","permission":{"id":"photos"},"options":null}"#,
-        r#"{"op":"validateOptions","permission":{"id":"camera"},"options":{"kind":"none","notificationOptions":7}}"#,
-        r#"{"op":"validateOptions","permission":{"id":"notifications"},"options":{"kind":"notifications","notificationOptions":{"rawValue":7}}}"#,
-        r#"{"op":"validateOptions","permission":{"id":"notifications"},"options":{"kind":"notifications","notificationOptions":-1}}"#,
-        r#"{"op":"validateOptions","permission":{"id":"notifications"},"options":{"kind":"notifications","notificationOptions":1.0}}"#,
-        r#"{"op":"validateOptions","permission":{"id":"photos"},"options":{"kind":"photos","photoAccessLevel":"addOnly","notificationOptions":7}}"#,
-        r#"{"op":"builtIns"}{}"#,
+        r#"{"id":"camera","id":"microphone"}"#,
+        r#"{"id":"camera","targetApplication":null}"#,
+        r#"{"id":"camera","custom":null}"#,
+        r#"{"id":"camera","extra":1}"#,
     ] {
         assert!(
-            call(input.as_bytes()).is_err(),
-            "Accepted malformed payload: {input}"
+            serde_json::from_str::<Descriptor>(input).is_err(),
+            "{input}"
         );
     }
-    assert_eq!(call(&[0xff]), Err(Error::InvalidUtf8));
-    assert_eq!(
-        call(&vec![b' '; MAX_INPUT_BYTES + 1]),
-        Err(Error::InputTooLarge)
-    );
-    let deep = format!("{}0{}", "[".repeat(256), "]".repeat(256));
-    assert!(call(deep.as_bytes()).is_err());
-    assert!(
-        query(json!({"op":"validateDescriptor","permission":{"id":"x".repeat(1025)}})).is_err()
-    );
+    for input in [
+        "null",
+        r#"{"kind":"none","notificationOptions":7}"#,
+        r#"{"kind":"notifications","notificationOptions":{"rawValue":7}}"#,
+        r#"{"kind":"notifications","notificationOptions":-1}"#,
+        r#"{"kind":"notifications","notificationOptions":1.0}"#,
+        r#"{"kind":"photos","photoAccessLevel":"addOnly","notificationOptions":7}"#,
+    ] {
+        assert!(serde_json::from_str::<Options>(input).is_err(), "{input}");
+    }
+    assert!(serde_json::from_str::<Platform>(r#""linux""#).is_err());
 }

@@ -1,11 +1,12 @@
 use crate::{
-    Descriptor, Error, MAX_PERMISSIONS, OperationError, Options, PermissionResult,
-    PhotoAccessLevel, Platform, StoreRequest, metadata::default_options_for,
-    model::unique_usage_keys, wire::write_response,
+    Descriptor, Error, OperationError, Options, PermissionResult, PhotoAccessLevel, Platform,
+    metadata::default_options_for, model::unique_usage_keys,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
+
+/// Maximum number of entries accepted by a store batch.
+pub const MAX_PERMISSIONS: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ValueEntry {
@@ -16,23 +17,6 @@ pub struct ValueEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
     pub values: Vec<ValueEntry>,
-}
-
-#[derive(Serialize)]
-struct TrackedValues<T> {
-    values: T,
-}
-
-struct Sequence<I>(I);
-
-impl<I> Serialize for Sequence<I>
-where
-    I: Iterator + Clone,
-    I::Item: Serialize,
-{
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.clone())
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -208,36 +192,6 @@ impl Indices {
     }
 }
 
-/// Validate an ordered set while comparing each duplicate to its first descriptor.
-fn unique_permissions(
-    permissions: &[Descriptor],
-    check_existing: impl Fn(&Descriptor) -> Result<(), Error>,
-) -> Result<(Vec<&Descriptor>, Indices), Error> {
-    if permissions.len() > MAX_PERMISSIONS {
-        return Err(Error::LimitExceeded);
-    }
-    let mut unique = Vec::new();
-    let mut indices = Indices::default();
-    for permission in permissions {
-        permission.validate()?;
-        if let Some(index) = indices.get(permission) {
-            if !matches_metadata(unique[index], permission) {
-                return Err(Error::InconsistentMetadata);
-            }
-        } else {
-            check_existing(permission)?;
-            indices.insert(permission, unique.len());
-            unique.push(permission);
-        }
-    }
-    Ok((unique, indices))
-}
-
-pub(crate) fn canonical_descriptors(permissions: &[Descriptor]) -> Result<Vec<Descriptor>, Error> {
-    let (unique, _) = unique_permissions(permissions, |_| Ok(()))?;
-    Ok(unique.into_iter().map(Descriptor::canonicalized).collect())
-}
-
 /// Deterministic owned state; synchronization and native scheduling belong outside core.
 #[derive(Debug, Default)]
 pub struct Store {
@@ -253,14 +207,7 @@ impl Store {
     /// Atomically replace tracking, deduplicating in first-occurrence order.
     /// Retained entries keep results/work tokens; removed entries cannot revive on re-add.
     pub fn track(&mut self, permissions: &[Descriptor]) -> Result<Snapshot, Error> {
-        self.replace_tracking(permissions)?;
-        Ok(self.snapshot())
-    }
-
-    fn replace_tracking(&mut self, permissions: &[Descriptor]) -> Result<(), Error> {
-        let (permissions, indices) = unique_permissions(permissions, |permission| {
-            self.validated_index(permission).map(drop)
-        })?;
+        let (permissions, indices) = self.unique_permissions(permissions)?;
         // Retained entries leave an empty slot until the entire replacement is validated.
         let mut entries: Vec<_> = permissions
             .into_iter()
@@ -284,7 +231,32 @@ impl Store {
             .map(|entry| entry.expect("tracked entry"))
             .collect();
         self.indices = indices;
-        Ok(())
+        Ok(self.snapshot())
+    }
+
+    /// Validate an ordered set while comparing each duplicate to its first descriptor.
+    fn unique_permissions<'a>(
+        &self,
+        permissions: &'a [Descriptor],
+    ) -> Result<(Vec<&'a Descriptor>, Indices), Error> {
+        if permissions.len() > MAX_PERMISSIONS {
+            return Err(Error::LimitExceeded);
+        }
+        let mut unique = Vec::new();
+        let mut indices = Indices::default();
+        for permission in permissions {
+            permission.validate()?;
+            if let Some(index) = indices.get(permission) {
+                if !matches_metadata(unique[index], permission) {
+                    return Err(Error::InconsistentMetadata);
+                }
+            } else {
+                self.validated_index(permission)?;
+                indices.insert(permission, unique.len());
+                unique.push(permission);
+            }
+        }
+        Ok((unique, indices))
     }
 
     fn index(&self, permission: &Descriptor) -> Result<Option<usize>, Error> {
@@ -561,15 +533,6 @@ impl Store {
     /// Validate the entire batch (including stale/cancelled entries) before committing.
     /// Cancellation never restores an older token superseded by begin or admit.
     pub fn apply(&mut self, updates: &[Update], cancelled: bool) -> Result<ApplyOutcome, Error> {
-        self.apply_with(updates, cancelled, |_, _| {})
-    }
-
-    fn apply_with<'a>(
-        &mut self,
-        updates: &'a [Update],
-        cancelled: bool,
-        mut changed_result: impl FnMut(usize, &'a PermissionResult),
-    ) -> Result<ApplyOutcome, Error> {
         if updates.len() > MAX_PERMISSIONS {
             return Err(Error::LimitExceeded);
         }
@@ -604,7 +567,6 @@ impl Store {
             if *stored != *result {
                 stored.clone_from(result);
                 changed = true;
-                changed_result(index, result);
             }
         }
         Ok(ApplyOutcome { changed, accepted })
@@ -631,134 +593,11 @@ impl Store {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            values: self.values().cloned().collect(),
-        }
-    }
-
-    fn values(&self) -> impl ExactSizeIterator<Item = &ValueEntry> + Clone {
-        self.entries.iter().map(|entry| &entry.value)
-    }
-
-    fn write_snapshot<S: Serializer>(&self, serializer: S) -> Result<S::Ok, Error> {
-        write_response(
-            serializer,
-            TrackedValues {
-                values: Sequence(self.values()),
-            },
-        )
-    }
-
-    pub fn dispatch(&mut self, request: StoreRequest) -> Result<Value, Error> {
-        self.write_reply(request, serde_json::value::Serializer)
-    }
-
-    /// Dispatch and serialize the typed result without building a JSON value tree.
-    pub fn write_reply<S: Serializer>(
-        &mut self,
-        request: StoreRequest,
-        serializer: S,
-    ) -> Result<S::Ok, Error> {
-        #[derive(Serialize)]
-        struct Token {
-            token: Option<u64>,
-        }
-
-        match request {
-            StoreRequest::Track { permissions } => {
-                self.replace_tracking(&permissions)?;
-                self.write_snapshot(serializer)
-            }
-            StoreRequest::Get { permission } => {
-                write_response(serializer, self.result(&permission)?)
-            }
-            StoreRequest::Begin { permission } => write_response(
-                serializer,
-                Token {
-                    token: self.begin(&permission)?,
-                },
-            ),
-            StoreRequest::Admit { permission, kind } => write_response(
-                serializer,
-                Token {
-                    token: self.admit(&permission, kind)?,
-                },
-            ),
-            StoreRequest::AdmitScoped {
-                permission,
-                options,
-                kind,
-                cancelled,
-            } => write_response(
-                serializer,
-                self.admit_scoped(&permission, &options, kind, cancelled)?,
-            ),
-            StoreRequest::AdmitScopedDefault {
-                permission,
-                platform,
-                kind,
-                cancelled,
-            } => {
-                #[derive(Serialize)]
-                struct DefaultAdmission {
-                    #[serde(flatten)]
-                    admission: ScopedAdmission,
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    options: Option<Options>,
-                }
-
-                let (admission, work) = self.admit_scoped_default_with_permission(
-                    &permission,
-                    platform,
-                    kind,
-                    cancelled,
-                )?;
-                let options = work.map(|work| work.options);
-                write_response(serializer, DefaultAdmission { admission, options })
-            }
-            StoreRequest::AdmitScopedPermission {
-                permission,
-                options,
-                kind,
-                cancelled,
-            } => {
-                #[derive(Serialize)]
-                struct AdmissionWithPermission<'a> {
-                    #[serde(flatten)]
-                    admission: ScopedAdmission,
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    permission: Option<&'a Descriptor>,
-                }
-
-                let (admission, permission) =
-                    self.admit_scoped_with_permission(&permission, &options, kind, cancelled)?;
-                write_response(
-                    serializer,
-                    AdmissionWithPermission {
-                        admission,
-                        permission,
-                    },
-                )
-            }
-            StoreRequest::AdmitAllRefreshes {} => {
-                write_response(serializer, self.admit_all_refreshes()?)
-            }
-            StoreRequest::Finish { token } => serializer
-                .collect_map([("finished", self.finish(token)?)])
-                .map_err(|_| Error::Panic),
-            StoreRequest::Apply { updates, cancelled } => {
-                write_response(serializer, self.apply(&updates, cancelled)?)
-            }
-            StoreRequest::ApplyChanges { updates, cancelled } => {
-                let mut changes = Vec::new();
-                self.apply_with(&updates, cancelled, |index, result| {
-                    changes.push(ResultChange { index, result });
-                })?;
-                write_response(serializer, changes)
-            }
-            StoreRequest::CompleteScoped { update, cancelled } => {
-                write_response(serializer, self.complete_scoped(update, cancelled)?)
-            }
-            StoreRequest::Snapshot {} => self.write_snapshot(serializer),
+            values: self
+                .entries
+                .iter()
+                .map(|entry| entry.value.clone())
+                .collect(),
         }
     }
 }
