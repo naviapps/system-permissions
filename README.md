@@ -154,7 +154,20 @@ operation supersedes earlier work in the same stored scope.
 
 A host with its own native adapter can use `Store::admit_scoped` with the
 platform and optional options to obtain both the reservation outcome and the
-canonical descriptor and resolved options for the provider.
+canonical descriptor and resolved options for the provider. Run the provider
+only when the returned work is present. Copy the descriptor if the provider
+runs outside the store lock. Call `Store::complete_scoped` with the original
+descriptor, admission, optional observation and current cancellation state. The
+completion returns the current result and changes. Stored reservations are
+retired on completion, including cancellation and unchanged observations.
+A stale completion cannot modify the tracked result.
+
+For batch refreshes, `Store::admit_all_refreshes` returns tokens and canonical
+descriptors in tracking order. Pass the tokens and corresponding observations
+to `Store::complete_reservations`; pass `None` to abandon the batch. A missing
+observation retires its reservation without publishing. Only changed results
+are returned, in current tracking order. A scope's reservation and its result
+are committed together.
 
 Callbacks can run inline or on a native queue. Move the returned batch to the
 queue that owns publication and call `complete(cancelled)` to commit current

@@ -3,7 +3,7 @@ use crate::{
     metadata::default_options_for, model::unique_usage_keys,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Maximum number of entries accepted by a store batch.
 pub const MAX_PERMISSIONS: usize = 1024;
@@ -19,54 +19,6 @@ pub struct Snapshot {
     pub values: Vec<ValueEntry>,
 }
 
-#[derive(Debug, Clone)]
-pub struct Update {
-    pub permission: Descriptor,
-    pub token: u64,
-    pub result: PermissionResult,
-}
-
-impl<'de> Deserialize<'de> for Update {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Fields {
-            permission: Descriptor,
-            token: u64,
-            result: PermissionResult,
-        }
-
-        let Fields {
-            permission,
-            token,
-            result,
-        } = crate::model::object(deserializer)?;
-        Ok(Self {
-            permission,
-            token,
-            result,
-        })
-    }
-}
-
-impl Update {
-    fn validate(&self) -> Result<(), Error> {
-        self.permission.validate()?;
-        self.result.validate()?;
-        if self.token == 0 {
-            return Err(Error::InvalidToken);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ApplyOutcome {
-    pub changed: bool,
-    /// Number of current, tracked updates accepted, including unchanged results.
-    pub accepted: usize,
-}
-
 /// Typed store work. Explicit requests take priority over passive refresh admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,17 +27,18 @@ pub enum WorkKind {
     Request,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RefreshAdmission {
-    pub index: usize,
-    pub token: u64,
-}
-
 /// A changed result associated with its position in the current tracking order.
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct ResultChange<'a> {
+pub struct ResultChange {
     pub index: usize,
-    pub result: &'a PermissionResult,
+    pub result: PermissionResult,
+}
+
+/// The scoped result and any changes committed in the tracked store.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ScopedCompletion {
+    pub result: Option<PermissionResult>,
+    pub changes: Vec<ResultChange>,
 }
 
 /// Admission for an SDK operation whose result may belong to a separate scope.
@@ -128,7 +81,7 @@ impl<'de> Deserialize<'de> for WorkKind {
 #[derive(Debug, Clone, Copy)]
 struct Reservation {
     token: u64,
-    kind: Option<WorkKind>,
+    kind: WorkKind,
 }
 
 #[derive(Debug)]
@@ -139,19 +92,27 @@ struct Entry {
 
 impl Entry {
     fn request_pending(&self) -> bool {
-        self.reservation.and_then(|work| work.kind) == Some(WorkKind::Request)
+        self.reservation
+            .is_some_and(|work| work.kind == WorkKind::Request)
     }
 
-    fn has_token(&self, token: u64) -> bool {
-        self.reservation.is_some_and(|work| work.token == token)
+    fn complete(&mut self, index: usize, result: Option<PermissionResult>) -> Option<ResultChange> {
+        self.reservation = None;
+        let result = validated_observation(result?);
+        if self.value.result == result {
+            return None;
+        }
+        self.value.result = result.clone();
+        Some(ResultChange { index, result })
     }
+}
 
-    fn finish(&mut self, matches: impl FnOnce(u64) -> bool) -> bool {
-        if self.reservation.is_some_and(|work| matches(work.token)) {
-            self.reservation = None;
-            true
-        } else {
-            false
+fn validated_observation(result: PermissionResult) -> PermissionResult {
+    if result.validate().is_ok() {
+        result
+    } else {
+        PermissionResult::Failed {
+            error: OperationError::ApiUnavailable,
         }
     }
 }
@@ -284,26 +245,6 @@ impl Store {
             .map(|i| &self.entries[i].value.result))
     }
 
-    /// Begins manually ordered work, superseding prior work and typed request priority.
-    /// Tokens remain reusable by apply until superseded or explicitly finished.
-    pub fn begin(&mut self, permission: &Descriptor) -> Result<Option<u64>, Error> {
-        let Some(index) = self.index(permission)? else {
-            return Ok(None);
-        };
-        self.reserve(index, None).map(Some)
-    }
-
-    /// Admits typed work without invoking a provider. A current typed request suppresses
-    /// refreshes for its permission; a new request always supersedes previous work.
-    /// None denotes an untracked permission or a suppressed refresh. Descriptor and
-    /// tracked metadata validation still occur before suppression.
-    pub fn admit(&mut self, permission: &Descriptor, kind: WorkKind) -> Result<Option<u64>, Error> {
-        let Some(index) = self.index(permission)? else {
-            return Ok(None);
-        };
-        self.admit_tracked(index, kind)
-    }
-
     /// Resolves platform defaults and rejects mismatched options before reserving work.
     /// Add-only Photos operations observe a separate scope and never replace a read/write
     /// reservation or result. Includes canonical work when the provider may run.
@@ -323,7 +264,7 @@ impl Store {
             .cloned()
             .unwrap_or_else(|| default_options_for(&descriptor, platform));
         let admission = self.admit_tracked_scope(index, &options, kind, cancelled)?;
-        let work = admission.runs_provider().then_some(ScopedWork {
+        let work = (admission.runs_provider() && !cancelled).then_some(ScopedWork {
             permission: &self.entries[index].value.permission,
             options,
         });
@@ -349,25 +290,17 @@ impl Store {
         ) {
             return Ok(ScopedAdmission::Isolated);
         }
-        if cancelled {
+        if cancelled || (kind == WorkKind::Refresh && self.entries[index].request_pending()) {
             return Ok(ScopedAdmission::Suppressed);
         }
-        Ok(match self.admit_tracked(index, kind)? {
-            Some(token) => ScopedAdmission::Stored { token },
-            None => ScopedAdmission::Suppressed,
-        })
-    }
-
-    fn admit_tracked(&mut self, index: usize, kind: WorkKind) -> Result<Option<u64>, Error> {
-        if kind == WorkKind::Refresh && self.entries[index].request_pending() {
-            return Ok(None);
-        }
-        self.reserve(index, Some(kind)).map(Some)
+        let token = self.reserve(index, kind)?;
+        Ok(ScopedAdmission::Stored { token })
     }
 
     /// Admits refreshes in tracking order, leaving scopes with pending requests untouched.
+    /// Returns tokens and canonical descriptors for native providers.
     /// Token exhaustion leaves every scope unchanged.
-    pub fn admit_all_refreshes(&mut self) -> Result<Vec<RefreshAdmission>, Error> {
+    pub fn admit_all_refreshes(&mut self) -> Result<Vec<(u64, Descriptor)>, Error> {
         let count = self
             .entries
             .iter()
@@ -381,29 +314,13 @@ impl Store {
             if self.entries[index].request_pending() {
                 continue;
             }
-            let token = self.reserve(index, Some(WorkKind::Refresh))?;
-            admissions.push(RefreshAdmission { index, token });
+            let token = self.reserve(index, WorkKind::Refresh)?;
+            admissions.push((token, self.entries[index].value.permission.clone()));
         }
         Ok(admissions)
     }
 
-    /// Captures the canonical descriptors alongside their reservations for native providers.
-    pub fn admit_all_refreshes_with_permissions(
-        &mut self,
-    ) -> Result<Vec<(u64, Descriptor)>, Error> {
-        Ok(self
-            .admit_all_refreshes()?
-            .into_iter()
-            .map(|admission| {
-                (
-                    admission.token,
-                    self.entries[admission.index].value.permission.clone(),
-                )
-            })
-            .collect())
-    }
-
-    fn reserve(&mut self, index: usize, kind: Option<WorkKind>) -> Result<u64, Error> {
+    fn reserve(&mut self, index: usize, kind: WorkKind) -> Result<u64, Error> {
         // One sequence across every reservation prevents removal/re-add ABA races.
         let token = self
             .last_token
@@ -412,40 +329,6 @@ impl Store {
         self.entries[index].reservation = Some(Reservation { token, kind });
         self.last_token = token;
         Ok(token)
-    }
-
-    /// Retires matching current work without changing its result or reviving older work.
-    /// Cleanup needs no descriptor and a stale nonzero token is a harmless no-op.
-    pub fn finish(&mut self, token: u64) -> Result<bool, Error> {
-        if token == 0 {
-            return Err(Error::InvalidToken);
-        }
-        Ok(self
-            .entries
-            .iter_mut()
-            .any(|entry| entry.finish(|current| current == token)))
-    }
-
-    /// Retires matching current work in one pass. Stale or repeated tokens are harmless;
-    /// a zero token or oversized batch changes no reservations.
-    pub fn finish_many(&mut self, tokens: &[u64]) -> Result<usize, Error> {
-        match tokens {
-            [] => return Ok(0),
-            [token] => return self.finish(*token).map(usize::from),
-            _ => {}
-        }
-        if tokens.len() > MAX_PERMISSIONS {
-            return Err(Error::LimitExceeded);
-        }
-        let tokens: HashSet<_> = tokens.iter().copied().collect();
-        if tokens.contains(&0) {
-            return Err(Error::InvalidToken);
-        }
-        Ok(self
-            .entries
-            .iter_mut()
-            .map(|entry| usize::from(entry.finish(|current| tokens.contains(&current))))
-            .sum())
     }
 
     /// Retire the caller's reservations and optionally publish their observations.
@@ -457,7 +340,7 @@ impl Store {
         &mut self,
         tokens: &[u64],
         results: Option<Vec<Option<PermissionResult>>>,
-    ) -> Result<Vec<ResultChange<'_>>, Error> {
+    ) -> Result<Vec<ResultChange>, Error> {
         if tokens.len() > MAX_PERMISSIONS {
             return Err(Error::LimitExceeded);
         }
@@ -478,25 +361,10 @@ impl Store {
             else {
                 continue;
             };
-            entry.reservation = None;
-            let Some(mut result) = results
+            let result = results
                 .as_mut()
-                .and_then(|results| results[position].take())
-            else {
-                continue;
-            };
-            if result.validate().is_err() {
-                result = PermissionResult::Failed {
-                    error: OperationError::ApiUnavailable,
-                };
-            }
-            if entry.value.result != result {
-                entry.value.result = result;
-                changes.push(ResultChange {
-                    index,
-                    result: &entry.value.result,
-                });
-            }
+                .and_then(|results| results[position].take());
+            changes.extend(entry.complete(index, result));
         }
         if wrong_count {
             return Err(Error::InvalidResult);
@@ -504,65 +372,48 @@ impl Store {
         Ok(changes)
     }
 
-    /// Validate the entire batch (including stale/cancelled entries) before committing.
-    /// Cancellation never restores an older token superseded by begin or admit.
-    pub fn apply(&mut self, updates: &[Update], cancelled: bool) -> Result<ApplyOutcome, Error> {
-        if updates.len() > MAX_PERMISSIONS {
-            return Err(Error::LimitExceeded);
-        }
-        let mut seen = HashSet::new();
-        let mut pending = Vec::new();
-        for update in updates {
-            update.validate()?;
-            let permission = &update.permission;
-            let identity = (
-                permission.id.as_str(),
-                permission.target_application.as_deref(),
-            );
-            if !seen.insert(identity) {
-                return Err(Error::DuplicateUpdate);
-            }
-            if let Some(index) = self.validated_index(permission)?
-                && self.entries[index].has_token(update.token)
-            {
-                pending.push((index, &update.result));
-            }
-        }
-        if cancelled {
-            return Ok(ApplyOutcome {
-                changed: false,
-                accepted: 0,
-            });
-        }
-        let mut changed = false;
-        let accepted = pending.len();
-        for (index, result) in pending {
-            let stored = &mut self.entries[index].value.result;
-            if *stored != *result {
-                stored.clone_from(result);
-                changed = true;
-            }
-        }
-        Ok(ApplyOutcome { changed, accepted })
-    }
-
-    /// Validate a completed scoped operation, retire its reservation if current,
-    /// and return the stored result. A stale completion can only read the result.
-    /// Cancellation retires current work without changing the result.
+    /// Retire a scoped reservation and return the current tracked result and changes.
+    /// Supply the observation if the provider ran. Cancellation retires current
+    /// work without publication. An isolated result is returned independently of
+    /// tracked state. A stale stored completion cannot modify any entry.
     pub fn complete_scoped(
         &mut self,
-        update: Update,
+        permission: &Descriptor,
+        admission: ScopedAdmission,
+        observation: Option<PermissionResult>,
         cancelled: bool,
-    ) -> Result<Option<&PermissionResult>, Error> {
-        update.validate()?;
-        let Some(index) = self.validated_index(&update.permission)? else {
-            return Ok(None);
+    ) -> Result<ScopedCompletion, Error> {
+        let mut changes = Vec::new();
+        let result = match admission {
+            ScopedAdmission::Untracked => None,
+            ScopedAdmission::InvalidOptions if !cancelled => Some(PermissionResult::Failed {
+                error: OperationError::InvalidOptions,
+            }),
+            ScopedAdmission::Isolated if cancelled => Some(PermissionResult::unknown()),
+            ScopedAdmission::Isolated => Some(validated_observation(observation.unwrap_or(
+                PermissionResult::Failed {
+                    error: OperationError::ApiUnavailable,
+                },
+            ))),
+            ScopedAdmission::Stored { token } => {
+                if token == 0 {
+                    return Err(Error::InvalidToken);
+                }
+                if let Some(index) = self.index(permission)? {
+                    let entry = &mut self.entries[index];
+                    if entry.reservation.is_some_and(|work| work.token == token) {
+                        changes.extend(entry.complete(index, observation.filter(|_| !cancelled)));
+                    }
+                    Some(entry.value.result.clone())
+                } else {
+                    None
+                }
+            }
+            ScopedAdmission::InvalidOptions | ScopedAdmission::Suppressed => {
+                self.get(permission)?
+            }
         };
-        let entry = &mut self.entries[index];
-        if entry.finish(|token| token == update.token) && !cancelled {
-            entry.value.result = update.result;
-        }
-        Ok((!cancelled).then_some(&entry.value.result))
+        Ok(ScopedCompletion { result, changes })
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -579,39 +430,46 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn token_exhaustion_does_not_overwrite_current_work() {
-        let permission = Descriptor::built_in("camera").unwrap();
-        let mut store = Store::new();
-        store.track(std::slice::from_ref(&permission)).unwrap();
-        let current = store.begin(&permission).unwrap().unwrap();
-        store.last_token = u64::MAX;
-        assert_eq!(store.begin(&permission), Err(Error::TokenExhausted));
-        assert!(store.entries[0].has_token(current));
-        assert!(!store.entries[0].request_pending());
+
+    fn admit(
+        store: &mut Store,
+        permission: &Descriptor,
+        kind: WorkKind,
+    ) -> Result<ScopedAdmission, Error> {
+        store
+            .admit_scoped(permission, Platform::Macos, None, kind, false)
+            .map(|(admission, _)| admission)
     }
 
     #[test]
-    fn typed_exhaustion_preserves_priority_and_does_not_reserve_suppressed_work() {
+    fn token_exhaustion_preserves_priority_and_does_not_reserve_suppressed_work() {
         let permission = Descriptor::built_in("camera").unwrap();
         let mut store = Store::new();
         store.track(std::slice::from_ref(&permission)).unwrap();
-        let token = store
-            .admit(&permission, WorkKind::Request)
-            .unwrap()
-            .unwrap();
+        let ScopedAdmission::Stored { token } =
+            admit(&mut store, &permission, WorkKind::Request).unwrap()
+        else {
+            panic!("missing reservation")
+        };
         store.last_token = u64::MAX;
-        assert_eq!(store.begin(&permission), Err(Error::TokenExhausted));
         assert_eq!(
-            store.admit(&permission, WorkKind::Request),
+            admit(&mut store, &permission, WorkKind::Request),
             Err(Error::TokenExhausted)
         );
-        assert_eq!(store.admit(&permission, WorkKind::Refresh), Ok(None));
-        assert!(store.entries[0].has_token(token));
-        assert!(store.entries[0].request_pending());
-        assert_eq!(store.finish(token), Ok(true));
         assert_eq!(
-            store.admit(&permission, WorkKind::Refresh),
+            admit(&mut store, &permission, WorkKind::Refresh),
+            Ok(ScopedAdmission::Suppressed)
+        );
+        assert_eq!(store.entries[0].reservation.unwrap().token, token);
+        assert!(store.entries[0].request_pending());
+        assert!(
+            store
+                .complete_reservations(&[token], None)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            admit(&mut store, &permission, WorkKind::Refresh),
             Err(Error::TokenExhausted)
         );
         assert!(store.entries[0].reservation.is_none());
@@ -623,12 +481,16 @@ mod tests {
         let microphone = Descriptor::built_in("microphone").unwrap();
         let mut store = Store::new();
         store.track(&[camera.clone(), microphone]).unwrap();
-        let camera_token = store.begin(&camera).unwrap().unwrap();
+        let ScopedAdmission::Stored { token } =
+            admit(&mut store, &camera, WorkKind::Refresh).unwrap()
+        else {
+            panic!("missing reservation")
+        };
         store.last_token = u64::MAX - 1;
 
         assert_eq!(store.admit_all_refreshes(), Err(Error::TokenExhausted));
         assert_eq!(store.last_token, u64::MAX - 1);
-        assert!(store.entries[0].has_token(camera_token));
+        assert_eq!(store.entries[0].reservation.unwrap().token, token);
         assert!(!store.entries[0].request_pending());
         assert!(store.entries[1].reservation.is_none());
     }

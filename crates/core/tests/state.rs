@@ -1,7 +1,7 @@
 mod support;
 
 use serde_json::json;
-use support::{custom, permission, result, update};
+use support::{admit, custom, permission, reserve, result};
 use system_permissions::*;
 
 #[test]
@@ -14,7 +14,10 @@ fn tracking_deduplicates_in_first_order_and_preserves_retained_results() {
     let mut store = Store::new();
     assert!(store.snapshot().values.is_empty());
     assert_eq!(store.get(&a).unwrap(), None);
-    assert_eq!(store.begin(&a).unwrap(), None);
+    assert_eq!(
+        admit(&mut store, &a, WorkKind::Request),
+        Ok(ScopedAdmission::Untracked)
+    );
     let snapshot = store.track(&[a.clone(), b.clone(), a.clone()]).unwrap();
     assert_eq!(
         snapshot
@@ -30,61 +33,32 @@ fn tracking_deduplicates_in_first_order_and_preserves_retained_results() {
             .iter()
             .all(|e| e.result == PermissionResult::unknown())
     );
-    let token = store.begin(&b).unwrap().unwrap();
-    assert_eq!(
-        store
-            .apply(&[update(&b, token, Status::Granted)], false)
-            .unwrap(),
-        ApplyOutcome {
-            changed: true,
-            accepted: 1
-        }
-    );
+    let token = reserve(&mut store, &b, WorkKind::Refresh);
     store.track(&[b.clone(), c, a.clone()]).unwrap();
+    assert_eq!(
+        store
+            .complete_reservations(&[token], Some(vec![Some(result(Status::Granted))]))
+            .unwrap(),
+        [ResultChange {
+            index: 0,
+            result: result(Status::Granted)
+        }]
+    );
     assert_eq!(store.get(&b).unwrap(), Some(result(Status::Granted)));
-    assert_eq!(
+    let fresh = reserve(&mut store, &b, WorkKind::Refresh);
+    assert!(
         store
-            .apply(&[update(&b, token, Status::Granted)], false)
-            .unwrap(),
-        ApplyOutcome {
-            changed: false,
-            accepted: 1
-        }
-    );
-}
-
-#[test]
-fn cancelled_new_work_still_supersedes_previous_work() {
-    let a = permission("camera");
-    let mut store = Store::new();
-    store.track(std::slice::from_ref(&a)).unwrap();
-    let old = store.begin(&a).unwrap().unwrap();
-    let current = store.begin(&a).unwrap().unwrap();
-    assert!(current > old);
-    assert_eq!(
-        store
-            .apply(&[update(&a, current, Status::Granted)], true)
-            .unwrap(),
-        ApplyOutcome {
-            changed: false,
-            accepted: 0
-        }
-    );
-    assert_eq!(
-        store
-            .apply(&[update(&a, old, Status::Denied)], false)
+            .complete_reservations(&[fresh], Some(vec![Some(result(Status::Granted))]))
             .unwrap()
-            .accepted,
-        0
+            .is_empty()
     );
-    assert_eq!(store.get(&a).unwrap(), Some(PermissionResult::unknown()));
-    assert_eq!(
+    assert!(
         store
-            .apply(&[update(&a, current, Status::Limited)], false)
+            .complete_reservations(&[fresh], Some(vec![Some(result(Status::Denied))]))
             .unwrap()
-            .accepted,
-        1
+            .is_empty()
     );
+    assert_eq!(store.get(&b).unwrap(), Some(result(Status::Granted)));
 }
 
 #[test]
@@ -93,37 +67,53 @@ fn removal_readdition_never_reuses_tokens_and_untracked_results_are_filtered() {
     let b = permission("microphone");
     let mut store = Store::new();
     store.track(std::slice::from_ref(&a)).unwrap();
-    let old = store.begin(&a).unwrap().unwrap();
+    let old = admit(&mut store, &a, WorkKind::Request).unwrap();
     store.track(&[]).unwrap();
     assert_eq!(
         store
-            .apply(&[update(&a, old, Status::Denied)], false)
-            .unwrap()
-            .accepted,
-        0
+            .complete_scoped(&a, old, Some(result(Status::Denied)), false)
+            .unwrap(),
+        ScopedCompletion {
+            result: None,
+            changes: vec![]
+        }
     );
-    store.track(std::slice::from_ref(&a)).unwrap();
+    store.track(&[a.clone(), b.clone()]).unwrap();
     assert_eq!(
         store
-            .apply(&[update(&a, old, Status::Granted)], false)
-            .unwrap()
-            .accepted,
-        0
+            .complete_scoped(&a, old, Some(result(Status::Granted)), false)
+            .unwrap(),
+        ScopedCompletion {
+            result: Some(PermissionResult::unknown()),
+            changes: vec![]
+        }
     );
-    let new = store.begin(&a).unwrap().unwrap();
-    assert!(new > old);
+    let new = admit(&mut store, &a, WorkKind::Request).unwrap();
+    assert_ne!(old, new);
     assert_eq!(
         store
-            .apply(
-                &[
-                    update(&a, new, Status::Granted),
-                    update(&b, new, Status::Denied)
-                ],
-                false
-            )
-            .unwrap()
-            .accepted,
-        1
+            .complete_scoped(&b, new, Some(result(Status::Granted)), false)
+            .unwrap(),
+        ScopedCompletion {
+            result: Some(PermissionResult::unknown()),
+            changes: vec![]
+        }
+    );
+    assert_eq!(
+        admit(&mut store, &a, WorkKind::Refresh),
+        Ok(ScopedAdmission::Suppressed)
+    );
+    assert_eq!(
+        store
+            .complete_scoped(&a, new, Some(result(Status::Granted)), false)
+            .unwrap(),
+        ScopedCompletion {
+            result: Some(result(Status::Granted)),
+            changes: vec![ResultChange {
+                index: 0,
+                result: result(Status::Granted)
+            }]
+        }
     );
 }
 
@@ -149,19 +139,35 @@ fn automation_targets_and_custom_ids_have_independent_state_and_tokens() {
     store
         .track(&[safari.clone(), editor.clone(), canonical_custom.clone()])
         .unwrap();
-    let safari_token = store.begin(&safari).unwrap().unwrap();
-    let editor_token = store.begin(&editor).unwrap().unwrap();
-    let custom_token = store.begin(&custom_with_duplicates).unwrap().unwrap();
-    store
-        .apply(
-            &[
-                update(&safari, safari_token, Status::Granted),
-                update(&editor, editor_token, Status::Denied),
-                update(&custom_with_duplicates, custom_token, Status::Limited),
-            ],
-            false,
-        )
-        .unwrap();
+    let safari_token = reserve(&mut store, &safari, WorkKind::Refresh);
+    let editor_token = reserve(&mut store, &editor, WorkKind::Refresh);
+    let custom_token = reserve(&mut store, &custom_with_duplicates, WorkKind::Refresh);
+    assert_eq!(
+        store
+            .complete_reservations(
+                &[custom_token, editor_token, safari_token],
+                Some(vec![
+                    Some(result(Status::Limited)),
+                    Some(result(Status::Denied)),
+                    Some(result(Status::Granted))
+                ])
+            )
+            .unwrap(),
+        [
+            ResultChange {
+                index: 0,
+                result: result(Status::Granted)
+            },
+            ResultChange {
+                index: 1,
+                result: result(Status::Denied)
+            },
+            ResultChange {
+                index: 2,
+                result: result(Status::Limited)
+            }
+        ]
+    );
     assert_eq!(store.get(&safari).unwrap(), Some(result(Status::Granted)));
     assert_eq!(store.get(&editor).unwrap(), Some(result(Status::Denied)));
     assert_eq!(
@@ -172,76 +178,108 @@ fn automation_targets_and_custom_ids_have_independent_state_and_tokens() {
 }
 
 #[test]
-fn metadata_conflicts_and_invalid_batches_are_atomic_even_if_cancelled_or_stale() {
+fn metadata_conflicts_and_invalid_token_batches_are_atomic() {
     let a = permission("camera");
     let c = custom(false);
     let other = custom(true);
     let mut store = Store::new();
     store.track(&[a.clone(), c.clone()]).unwrap();
-    let token = store.begin(&a).unwrap().unwrap();
+    let token = reserve(&mut store, &a, WorkKind::Refresh);
     let before = store.snapshot();
     assert_eq!(
         store.track(&[a.clone(), c.clone(), other.clone()]),
         Err(Error::InconsistentMetadata)
     );
-    assert_eq!(store.snapshot(), before);
     assert_eq!(
         store.track(std::slice::from_ref(&other)),
         Err(Error::InconsistentMetadata)
     );
-    assert_eq!(store.begin(&other), Err(Error::InconsistentMetadata));
+    assert_eq!(
+        admit(&mut store, &other, WorkKind::Request),
+        Err(Error::InconsistentMetadata)
+    );
     assert_eq!(store.get(&other), Err(Error::InconsistentMetadata));
-    let bad = Update {
-        permission: other,
-        token: 999,
-        result: result(Status::Granted),
-    };
-    for cancelled in [false, true] {
+    for tokens in [vec![token, token], vec![token, 0]] {
         assert_eq!(
-            store.apply(
-                &[update(&a, token, Status::Granted), bad.clone()],
-                cancelled
+            store.complete_reservations(
+                &tokens,
+                Some(vec![
+                    Some(result(Status::Granted)),
+                    Some(result(Status::Denied))
+                ])
             ),
-            Err(Error::InconsistentMetadata)
+            Err(Error::InvalidToken)
         );
         assert_eq!(store.snapshot(), before);
     }
     assert_eq!(
-        store.apply(
-            &[
-                update(&a, token, Status::Granted),
-                update(&a, token, Status::Denied)
-            ],
-            false
-        ),
-        Err(Error::DuplicateUpdate)
+        store
+            .complete_reservations(&[token], Some(vec![Some(result(Status::Granted))]))
+            .unwrap()
+            .len(),
+        1
     );
+}
+
+#[test]
+fn malformed_provider_result_is_failed_and_wrong_batch_count_retires_work() {
+    let camera = permission("camera");
+    let microphone = permission("microphone");
+    let mut store = Store::new();
+    store.track(&[camera.clone(), microphone.clone()]).unwrap();
+    let first = reserve(&mut store, &camera, WorkKind::Request);
+    let second = reserve(&mut store, &microphone, WorkKind::Request);
+    let before = store.snapshot();
     assert_eq!(
-        store.apply(&[update(&a, 0, Status::Granted)], false),
-        Err(Error::InvalidToken)
-    );
-    let invalid = Update {
-        permission: c,
-        token: 1,
-        result: PermissionResult::Unsupported {
-            capability: Capability {
-                supports_status_check: false,
-                supports_request: false,
-                system_settings_url: Some("bad url".into()),
-                requires_relaunch: false,
-            },
-        },
-    };
-    assert_eq!(
-        store.apply(&[update(&a, token, Status::Granted), invalid], false),
+        store.complete_reservations(&[first, second], Some(vec![Some(result(Status::Granted))])),
         Err(Error::InvalidResult)
     );
     assert_eq!(store.snapshot(), before);
     assert!(
         store
-            .apply(&[update(&a, token, Status::Granted)], false)
+            .complete_reservations(
+                &[first, second],
+                Some(vec![
+                    Some(result(Status::Granted)),
+                    Some(result(Status::Granted))
+                ])
+            )
             .unwrap()
-            .changed
+            .is_empty()
+    );
+    let admission = admit(&mut store, &camera, WorkKind::Refresh).unwrap();
+    let invalid = PermissionResult::Unsupported {
+        capability: Capability {
+            supports_status_check: false,
+            supports_request: false,
+            system_settings_url: Some("bad url".into()),
+            requires_relaunch: false,
+        },
+    };
+    let failed = PermissionResult::Failed {
+        error: OperationError::ApiUnavailable,
+    };
+    assert_eq!(
+        store
+            .complete_scoped(&camera, admission, Some(invalid.clone()), false)
+            .unwrap(),
+        ScopedCompletion {
+            result: Some(failed.clone()),
+            changes: vec![ResultChange {
+                index: 0,
+                result: failed.clone()
+            }]
+        }
+    );
+    let token = reserve(&mut store, &microphone, WorkKind::Refresh);
+    assert_eq!(
+        store
+            .complete_reservations(&[token], Some(vec![Some(invalid)]))
+            .unwrap(),
+        [ResultChange {
+            index: 1,
+            result: failed
+        }]
     );
 }
 
@@ -258,16 +296,9 @@ fn snapshots_preserve_descriptors_and_store_batch_limits_are_atomic() {
         store.track(&vec![camera; MAX_PERMISSIONS + 1]),
         Err(Error::LimitExceeded)
     );
+    assert_eq!(
+        store.complete_reservations(&vec![1; MAX_PERMISSIONS + 1], None),
+        Err(Error::LimitExceeded)
+    );
     assert_eq!(store.snapshot(), before);
-}
-
-#[test]
-fn update_serde_rejects_unknown_fields() {
-    let invalid = json!({
-        "permission": {"id":"camera"},
-        "token": 1,
-        "result": {"kind":"supported","value":"granted"},
-        "extra": 1
-    });
-    assert!(serde_json::from_value::<Update>(invalid).is_err());
 }

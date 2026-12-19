@@ -13,6 +13,6 @@ pub use model::{
     validate_application_identifier, validate_identifier,
 };
 pub use store::{
-    ApplyOutcome, MAX_PERMISSIONS, RefreshAdmission, ResultChange, ScopedAdmission, ScopedWork,
-    Snapshot, Store, Update, ValueEntry, WorkKind,
+    MAX_PERMISSIONS, ResultChange, ScopedAdmission, ScopedCompletion, ScopedWork, Snapshot, Store,
+    ValueEntry, WorkKind,
 };

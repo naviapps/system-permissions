@@ -32,7 +32,6 @@ pub enum Error {
     ApiUnavailable,
     InvalidResult,
     InconsistentMetadata,
-    DuplicateUpdate,
     InvalidToken,
     TokenExhausted,
     StorePoisoned,

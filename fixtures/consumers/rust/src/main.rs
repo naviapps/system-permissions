@@ -1,6 +1,6 @@
 use system_permissions::{
-    AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, Status, Store, Update,
-    WorkKind, admit_access, metadata,
+    AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, ScopedAdmission,
+    Status, Store, WorkKind, admit_access, metadata,
 };
 
 fn main() {
@@ -26,25 +26,37 @@ fn main() {
     );
     let mut store = Store::new();
     store.track(std::slice::from_ref(&camera)).unwrap();
-    let token = store.admit(&camera, WorkKind::Request).unwrap().unwrap();
-    assert_eq!(store.admit(&camera, WorkKind::Refresh).unwrap(), None);
-    let grant = Update {
-        permission: camera.clone(),
-        token,
-        result: PermissionResult::Supported {
-            value: Status::Granted,
-        },
-    };
+    let (admission, work) = store
+        .admit_scoped(&camera, Platform::Macos, None, WorkKind::Request, false)
+        .unwrap();
+    assert_eq!(work.unwrap().permission, &camera);
     assert_eq!(
         store
-            .apply(std::slice::from_ref(&grant), false)
+            .admit_scoped(&camera, Platform::Macos, None, WorkKind::Refresh, false)
             .unwrap()
-            .accepted,
-        1
+            .0,
+        ScopedAdmission::Suppressed
     );
-    assert_eq!(store.finish(token), Ok(true));
-    assert_eq!(store.apply(&[grant], false).unwrap().accepted, 0);
-    assert!(store.admit(&camera, WorkKind::Refresh).unwrap().unwrap() > token);
+    let grant = PermissionResult::Supported {
+        value: Status::Granted,
+    };
+    let completion = store
+        .complete_scoped(&camera, admission, Some(grant.clone()), false)
+        .unwrap();
+    assert_eq!(completion.changes.len(), 1);
+    assert_eq!(completion.result, Some(grant.clone()));
+    let stale = store
+        .complete_scoped(&camera, admission, Some(PermissionResult::unknown()), false)
+        .unwrap();
+    assert!(stale.changes.is_empty());
+    assert_eq!(stale.result, Some(grant));
+    assert!(matches!(
+        store
+            .admit_scoped(&camera, Platform::Macos, None, WorkKind::Refresh, false)
+            .unwrap()
+            .0,
+        ScopedAdmission::Stored { .. }
+    ));
     #[cfg(target_os = "macos")]
     {
         let permission = Descriptor::built_in("input_monitoring").unwrap();

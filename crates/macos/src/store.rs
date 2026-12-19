@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use permissions_core::{
-    Descriptor, Error, OperationError, Options, PermissionResult, Platform, ResultChange,
-    ScopedAdmission, Snapshot, Store, WorkKind,
+    Descriptor, Error, OperationError, Options, PermissionResult, Platform, ScopedAdmission,
+    Snapshot, Store, WorkKind,
 };
 
 use crate::{API_UNAVAILABLE, access_async};
+pub use permissions_core::{ResultChange as StoreChange, ScopedCompletion};
 
 /// Tracks canonical permission scopes and runs macOS permission operations.
 /// Commit completed batches on the same publication queue used to change tracking.
@@ -55,7 +56,7 @@ impl MacosStore {
             Ok(Vec::new())
         } else {
             self.lock()
-                .and_then(|mut store| store.admit_all_refreshes_with_permissions())
+                .and_then(|mut store| store.admit_all_refreshes())
         };
         let (tokens, permissions): (Vec<_>, Vec<_>) = match work {
             Ok(work) => work.into_iter().unzip(),
@@ -129,7 +130,7 @@ impl MacosStore {
                 API_UNAVAILABLE
             },
         };
-        let Some(work) = work.filter(|_| !already_cancelled) else {
+        let Some(work) = work else {
             return complete(Ok(batch));
         };
         let pending = Arc::new(Pending::new(batch, cancelled, move |batch| {
@@ -141,13 +142,7 @@ impl MacosStore {
             move || cancellation.cancelled(),
             move |result| {
                 pending.update(|batch| {
-                    batch.observation = result.map_or_else(access_error, |result| {
-                        if result.validate().is_ok() {
-                            result
-                        } else {
-                            API_UNAVAILABLE
-                        }
-                    });
+                    batch.observation = result.unwrap_or_else(access_error);
                 });
             },
         );
@@ -178,23 +173,6 @@ impl MacosStore {
     }
 }
 
-/// One changed result at its position in the current tracking order.
-#[derive(Debug, PartialEq, Eq)]
-pub struct StoreChange {
-    pub index: usize,
-    pub result: PermissionResult,
-}
-
-fn owned_changes(changes: Vec<ResultChange<'_>>) -> Vec<StoreChange> {
-    changes
-        .into_iter()
-        .map(|change| StoreChange {
-            index: change.index,
-            result: change.result.clone(),
-        })
-        .collect()
-}
-
 /// A set of observations ready for the host's publication queue.
 /// Dropping it retires its reservations without publishing.
 pub struct RefreshBatch {
@@ -210,9 +188,7 @@ impl RefreshBatch {
         let mut store = self.store.lock()?;
         let tokens = std::mem::take(&mut self.tokens);
         let observations = (!cancelled).then(|| std::mem::take(&mut self.observations));
-        store
-            .complete_reservations(&tokens, observations)
-            .map(owned_changes)
+        store.complete_reservations(&tokens, observations)
     }
 }
 
@@ -221,16 +197,9 @@ impl Drop for RefreshBatch {
         if !self.tokens.is_empty()
             && let Ok(mut store) = self.store.lock()
         {
-            let _ = store.finish_many(&self.tokens);
+            let _ = store.complete_reservations(&self.tokens, None);
         }
     }
-}
-
-/// The scoped result and any changes committed in the tracked store.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ScopedCompletion {
-    pub result: Option<PermissionResult>,
-    pub changes: Vec<StoreChange>,
 }
 
 /// An observation ready for the host's publication queue.
@@ -246,34 +215,13 @@ impl ScopedBatch {
     /// Commit the observation if its reservation is current and the host has
     /// not cancelled. Stored and suppressed scopes return the current result.
     pub fn complete(mut self, cancelled: bool) -> Result<ScopedCompletion, Error> {
-        let mut changes = Vec::new();
-        let result = match self.admission {
-            ScopedAdmission::Untracked => None,
-            ScopedAdmission::InvalidOptions if !cancelled => {
-                Some(access_error(Error::InvalidOptions))
-            }
-            ScopedAdmission::Isolated => Some(if cancelled {
-                PermissionResult::unknown()
-            } else {
-                std::mem::replace(&mut self.observation, API_UNAVAILABLE)
-            }),
-            ScopedAdmission::Stored { token } => {
-                let mut store = self.store.lock()?;
-                let observations = (!cancelled).then(|| {
-                    vec![Some(std::mem::replace(
-                        &mut self.observation,
-                        API_UNAVAILABLE,
-                    ))]
-                });
-                changes = owned_changes(store.complete_reservations(&[token], observations)?);
-                self.admission = ScopedAdmission::Suppressed;
-                store.get(&self.permission)?
-            }
-            ScopedAdmission::InvalidOptions | ScopedAdmission::Suppressed => {
-                self.store.get(&self.permission)?
-            }
-        };
-        Ok(ScopedCompletion { result, changes })
+        let mut store = self.store.lock()?;
+        let observation =
+            (!cancelled).then(|| std::mem::replace(&mut self.observation, API_UNAVAILABLE));
+        let completion =
+            store.complete_scoped(&self.permission, self.admission, observation, cancelled)?;
+        self.admission = ScopedAdmission::Suppressed;
+        Ok(completion)
     }
 }
 
@@ -282,7 +230,7 @@ impl Drop for ScopedBatch {
         if let ScopedAdmission::Stored { token } = self.admission
             && let Ok(mut store) = self.store.lock()
         {
-            let _ = store.finish(token);
+            let _ = store.complete_reservations(&[token], None);
         }
     }
 }

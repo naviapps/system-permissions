@@ -265,8 +265,16 @@ fn pre_cancelled_refresh_reserves_no_work_and_skips_the_provider() {
         store
             .lock()
             .unwrap()
-            .admit(&permissions[0], WorkKind::Request),
-        Ok(Some(1))
+            .admit_scoped(
+                &permissions[0],
+                Platform::Macos,
+                None,
+                WorkKind::Request,
+                false
+            )
+            .unwrap()
+            .0,
+        ScopedAdmission::Stored { token: 1 }
     );
 }
 
