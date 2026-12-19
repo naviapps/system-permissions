@@ -18,12 +18,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@5433a7ca9d0e442f29e7be863c2064273453aae5
+    uses: naviapps/sdk-tooling/.github/workflows/check-sdk.yml@c0951073441319913243ae2a7c9e4ae7fb4b2bf5
     with:
       platform: ${{ inputs.platform || 'all' }}
-      windows: rust
-  macos-26:
-    if: ${{ inputs.platform != 'windows' }}
-    uses: naviapps/sdk-tooling/.github/workflows/check-swift.yml@5433a7ca9d0e442f29e7be863c2064273453aae5
-    with:
-      source-macos: "26"
+      macos-versions: '["26", "27"]'

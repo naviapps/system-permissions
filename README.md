@@ -207,15 +207,14 @@ gh workflow run check-sdk-distribution.yml -R naviapps/sdk-tooling \
 
 #### Windows native acceptance
 
-Use an owned Windows x64 or ARM64 worker with host-native Python and Rust. Install
+Use an owned Windows x64 or ARM64 worker with host-native Rust. Install
 Visual Studio C++ tools for x64. Review [mise.toml](mise.toml) and run from a clean,
 committed SDK checkout:
 
 ```powershell
 mise trust mise.toml
-mise install python uv
 rustup target add x86_64-pc-windows-msvc
-mise run sdk-tooling -- windows-rust
+mise run --skip-tools sdk-tooling -- windows-rust
 ```
 
 SDK Tooling runs the Rust checks and builds a standalone x64 Rust executable
@@ -231,12 +230,10 @@ certificate and its private key. Permission grants and Settings remain unchanged
 
 #### Standalone consumers
 
-Run the independent Rust Git client on macOS with the pinned Rust toolchain.
-Set `tooling` to a checkout of the SDK Tooling revision pinned in
-`sdk-tooling.toml` and fetch the helper's locked dependencies first.
+Run the independent Rust Git client on macOS with the pinned Rust toolchain and
+SDK Tooling revision in `sdk-tooling.toml`.
 
 ```sh
-mise exec -- cargo fetch --locked --manifest-path "$tooling/crates/cargo-registry/Cargo.toml"
 mise run sdk-tooling -- rust-c-consumers --language rust
 ```
 
