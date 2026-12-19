@@ -234,7 +234,7 @@ Run the independent Rust Git client on macOS with the pinned Rust toolchain and
 SDK Tooling revision in `sdk-tooling.toml`.
 
 ```sh
-mise run sdk-tooling -- rust-c-consumers --language rust
+mise run sdk-tooling -- rust-consumers
 ```
 
 The client exercises notification options, validation, work admission and a
@@ -247,7 +247,7 @@ exact SDK commit. The optional evidence path must be unused and outside the SDK
 checkout:
 
 ```sh
-mise run sdk-tooling -- rust-c-consumers --language rust \
+mise run sdk-tooling -- rust-consumers \
   --git-source /path/to/system-permissions.bundle \
   --evidence /path/to/new/installed-consumers.json
 ```
