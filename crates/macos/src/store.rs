@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use permissions_core::{
     Descriptor, Error, OperationError, Options, PermissionResult, Platform, ResultChange,
-    ScopedAdmission, ScopedWork, Snapshot, Store, WorkKind,
+    ScopedAdmission, Snapshot, Store, WorkKind,
 };
 
 use crate::{API_UNAVAILABLE, access_async};
@@ -161,23 +161,8 @@ impl MacosStore {
         cancelled: bool,
     ) -> Result<(ScopedAdmission, Option<AccessWork>), Error> {
         let mut store = self.lock()?;
-        let (admission, work) = match options {
-            Some(options) => {
-                let (admission, permission) =
-                    store.admit_scoped_with_permission(permission, options, kind, cancelled)?;
-                let work = permission.map(|permission| ScopedWork {
-                    permission,
-                    options: options.clone(),
-                });
-                (admission, work)
-            }
-            None => store.admit_scoped_default_with_permission(
-                permission,
-                Platform::Macos,
-                kind,
-                cancelled,
-            )?,
-        };
+        let (admission, work) =
+            store.admit_scoped(permission, Platform::Macos, options, kind, cancelled)?;
         Ok((
             admission,
             work.map(|work| AccessWork {

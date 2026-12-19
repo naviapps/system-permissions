@@ -106,6 +106,7 @@ impl ScopedAdmission {
 }
 
 /// A canonical tracked scope with the resolved platform options for native work.
+#[derive(Debug, PartialEq, Eq)]
 pub struct ScopedWork<'a> {
     pub permission: &'a Descriptor,
     pub options: Options,
@@ -303,43 +304,14 @@ impl Store {
         self.admit_tracked(index, kind)
     }
 
-    /// Rejects mismatched options before reserving work. Add-only Photos operations
-    /// observe a separate scope and never replace a read/write reservation or result.
+    /// Resolves platform defaults and rejects mismatched options before reserving work.
+    /// Add-only Photos operations observe a separate scope and never replace a read/write
+    /// reservation or result. Includes canonical work when the provider may run.
     pub fn admit_scoped(
         &mut self,
         permission: &Descriptor,
-        options: &Options,
-        kind: WorkKind,
-        cancelled: bool,
-    ) -> Result<ScopedAdmission, Error> {
-        self.admit_scoped_with_permission(permission, options, kind, cancelled)
-            .map(|(admission, _)| admission)
-    }
-
-    /// Includes the canonical tracked descriptor when the provider may run.
-    pub fn admit_scoped_with_permission(
-        &mut self,
-        permission: &Descriptor,
-        options: &Options,
-        kind: WorkKind,
-        cancelled: bool,
-    ) -> Result<(ScopedAdmission, Option<&Descriptor>), Error> {
-        let Some(index) = self.index(permission)? else {
-            return Ok((ScopedAdmission::Untracked, None));
-        };
-        let admission = self.admit_tracked_scope(index, options, kind, cancelled)?;
-        let permission = admission
-            .runs_provider()
-            .then_some(&self.entries[index].value.permission);
-        Ok((admission, permission))
-    }
-
-    /// Resolves platform defaults and includes the canonical tracked descriptor
-    /// alongside the options when the provider may run.
-    pub fn admit_scoped_default_with_permission(
-        &mut self,
-        permission: &Descriptor,
         platform: Platform,
+        options: Option<&Options>,
         kind: WorkKind,
         cancelled: bool,
     ) -> Result<(ScopedAdmission, Option<ScopedWork<'_>>), Error> {
@@ -347,7 +319,9 @@ impl Store {
         let Some(index) = self.validated_index(permission)? else {
             return Ok((ScopedAdmission::Untracked, None));
         };
-        let options = default_options_for(&descriptor, platform);
+        let options = options
+            .cloned()
+            .unwrap_or_else(|| default_options_for(&descriptor, platform));
         let admission = self.admit_tracked_scope(index, &options, kind, cancelled)?;
         let work = admission.runs_provider().then_some(ScopedWork {
             permission: &self.entries[index].value.permission,

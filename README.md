@@ -152,6 +152,10 @@ defaults. `Options::Photos` with `PhotoAccessLevel::AddOnly` addresses an isolat
 scope and leaves stored Photos read/write state and pending work intact. A newer
 operation supersedes earlier work in the same stored scope.
 
+A host with its own native adapter can use `Store::admit_scoped` with the
+platform and optional options to obtain both the reservation outcome and the
+canonical descriptor and resolved options for the provider.
+
 Callbacks can run inline or on a native queue. Move the returned batch to the
 queue that owns publication and call `complete(cancelled)` to commit current
 observations and obtain the changes in tracking order. Cancellation or dropping

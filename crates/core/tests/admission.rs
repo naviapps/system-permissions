@@ -301,37 +301,103 @@ fn scoped_admission_does_not_reserve_isolated_invalid_or_cancelled_work() {
     for kind in [WorkKind::Refresh, WorkKind::Request] {
         for cancelled in [false, true] {
             assert_eq!(
-                store.admit_scoped(&photos, &add_only, kind, cancelled),
-                Ok(ScopedAdmission::Isolated)
+                store.admit_scoped(&photos, Platform::Macos, Some(&add_only), kind, cancelled),
+                Ok((
+                    ScopedAdmission::Isolated,
+                    Some(ScopedWork {
+                        permission: &photos,
+                        options: add_only.clone(),
+                    }),
+                ))
             );
         }
         assert_eq!(
-            store.admit_scoped(&camera, &add_only, kind, false),
-            Ok(ScopedAdmission::InvalidOptions)
+            store.admit_scoped(&camera, Platform::Macos, Some(&add_only), kind, false),
+            Ok((ScopedAdmission::InvalidOptions, None))
         );
         assert_eq!(
-            store.admit_scoped(&photos, &Options::None, kind, true),
-            Ok(ScopedAdmission::Suppressed)
+            store.admit_scoped(&photos, Platform::Macos, None, kind, true),
+            Ok((ScopedAdmission::Suppressed, None))
         );
     }
     assert_eq!(
-        store.admit_scoped(&photos, &Options::None, WorkKind::Refresh, false),
-        Ok(ScopedAdmission::Suppressed)
+        store.admit_scoped(&photos, Platform::Macos, None, WorkKind::Refresh, false),
+        Ok((ScopedAdmission::Suppressed, None))
     );
     assert_eq!(
         store.admit_scoped(
             &permission("contacts"),
-            &Options::None,
+            Platform::Macos,
+            Some(&Options::None),
             WorkKind::Refresh,
             false
         ),
-        Ok(ScopedAdmission::Untracked)
+        Ok((ScopedAdmission::Untracked, None))
     );
     assert_eq!(store.finish(token), Ok(true));
     assert_eq!(
-        store.admit_scoped(&photos, &Options::None, WorkKind::Refresh, false),
-        Ok(ScopedAdmission::Stored { token: token + 1 })
+        store.admit_scoped(&photos, Platform::Macos, None, WorkKind::Refresh, false),
+        Ok((
+            ScopedAdmission::Stored { token: token + 1 },
+            Some(ScopedWork {
+                permission: &photos,
+                options: Options::Photos {
+                    photo_access_level: PhotoAccessLevel::ReadWrite
+                },
+            }),
+        ))
     );
+}
+
+#[test]
+fn scoped_admission_preserves_explicit_options_and_returns_canonical_work() {
+    let notifications = permission("notifications");
+    let mut custom = custom(true);
+    let keys = &mut custom.custom.as_mut().unwrap().usage_description_keys;
+    keys.extend([
+        "NSFirstUsageDescription".into(),
+        "NSFirstUsageDescription".into(),
+    ]);
+    let canonical = custom.validated().unwrap();
+    let mut store = Store::new();
+    store
+        .track(&[notifications.clone(), custom.clone()])
+        .unwrap();
+    for (permission, options, expected_permission, expected_options) in [
+        (
+            &notifications,
+            None,
+            &notifications,
+            Options::Notifications {
+                notification_options: 7,
+            },
+        ),
+        (
+            &notifications,
+            Some(&Options::None),
+            &notifications,
+            Options::None,
+        ),
+        (&custom, None, &canonical, Options::None),
+    ] {
+        let (admission, work) = store
+            .admit_scoped(
+                permission,
+                Platform::Macos,
+                options,
+                WorkKind::Request,
+                false,
+            )
+            .unwrap();
+        assert!(matches!(admission, ScopedAdmission::Stored { .. }));
+        assert_eq!(
+            work,
+            Some(ScopedWork {
+                permission: expected_permission,
+                options: expected_options
+            })
+        );
+    }
 }
 
 #[test]
