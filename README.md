@@ -1,0 +1,305 @@
+# SystemPermissions
+
+SystemPermissions lets Rust desktop apps discover permission capabilities,
+observe authorization, request it where supported and direct users to Settings.
+The host chooses which permissions it needs, supplies localized explanations,
+and decides when to request access and how to recover.
+
+- [Install and choose a permission](#rust)
+- [Use the macOS adapter](#macos-permissions)
+- [Use the Windows adapter](#windows-privacy)
+- [Track permissions with your own provider](#custom-providers)
+- [Develop and verify the SDK](DEVELOPMENT.md)
+
+## Rust
+
+Use Rust 1.99 or later and pin dependencies to the same full published SDK
+commit. Include the adapter for each platform your app supports. The
+[portable crate](crates/core/Cargo.toml) works without native dependencies or
+a desktop session.
+
+```toml
+[dependencies]
+system-permissions = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+system-permissions-macos = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+system-permissions-windows = { git = "https://github.com/naviapps/system-permissions.git", rev = "<FULL_PUBLISHED_COMMIT_SHA>" }
+```
+
+Use `BUILT_IN_IDS` to discover built-ins. Construct a permission with
+`Descriptor::built_in`, or use `Descriptor::automation` with the exact target
+bundle identifier for Automation. To try this example, create a binary with
+`cargo new --bin permissions-example`, add the core dependency above, save
+the example as `src/main.rs` and run `cargo run` from the project directory.
+
+```rust
+use system_permissions::{Descriptor, Error, Platform, metadata};
+
+fn main() -> Result<(), Error> {
+    let permission = Descriptor::automation("com.apple.TextEdit")?;
+    let info = metadata(&permission, Platform::Macos, None)?;
+    println!("{info:?}");
+    Ok(())
+}
+```
+
+`metadata` returns the status and request capabilities, Settings destination,
+relaunch guidance, default options and usage-description keys for the selected
+platform. For operations that take `Option<&Options>`, pass `None` to select
+the platform defaults. Pass explicit `Options` to choose a scope or payload.
+`Options::validate_for` checks whether the options match a descriptor.
+
+Use the full `PermissionResult` to drive UI. `Supported` carries an
+observation such as `NotDetermined`, `Denied`, `Restricted` or `Unknown`.
+`Unsupported` carries capabilities for fallback guidance, and `Failed`
+carries an operation error. APIs returning `Result<_, Error>` can also report
+contract errors, such as an invalid target identifier. `allows_access` includes
+limited, provisional and ephemeral access. Keep those scopes in mind when
+performing the actual operation, which can fail after a successful observation.
+
+## macOS permissions
+
+| Native support                                | Permission IDs                                                                                                                                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Synchronous observation and request           | `accessibility`, `automation`, `input_monitoring`, `event_posting`, `screen_recording`                                                                                                                                          |
+| Synchronous observation, asynchronous request | `camera`, `microphone`, `contacts`, `calendars`, `reminders`, `photos`, `speech_recognition`                                                                                                                                    |
+| Asynchronous observation and request          | `notifications`                                                                                                                                                                                                                 |
+| Settings and metadata                         | `location`, `bluetooth`, `local_network`, `media_library`, `system_audio_capture`, `desktop_folder`, `documents_folder`, `downloads_folder`, `network_volumes`, `removable_volumes`, `file_provider_domain`, `full_disk_access` |
+
+### Observe, request and open Settings
+
+A standalone process can start with a passive observation.
+
+```rust
+use system_permissions::{Descriptor, Error};
+
+fn main() -> Result<(), Error> {
+    let permission = Descriptor::built_in("input_monitoring")?;
+    let result = system_permissions_macos::access(&permission, None, false)?;
+    println!("{result:?}");
+    Ok(())
+}
+```
+
+- Use `access` for operations that the table marks synchronous. Its last
+  argument is `false` for a passive observation and `true` for an explicit
+  request. Keep Automation calls off the main thread. Prefer `access_live`
+  or `access_async` for an event posting request so the adapter checks the
+  existing grant and cancellation on the main queue before prompting.
+- Use `access_live` for one operation with SDK scheduling. Pass
+  `WorkKind::Refresh` to observe or `WorkKind::Request` from an explicit
+  host action, along with a cancellation predicate and a result callback.
+  Use `access_async` to start on the caller's thread with a boolean request
+  flag. Keep the app's event loop running. Callbacks may run inline or on a
+  native queue. Return promptly and forward UI updates to the host's UI queue.
+- From an explicit action on the main thread, call
+  `open_settings(&permission, None)` for its destination or
+  `open_settings_app()` for the app itself. Event posting opens the app
+  without selecting a pane. Successful navigation only acknowledges the
+  launch. Offer a manual **Privacy & Security** path if a pane fails to
+  open, and observe again after the user returns.
+
+Automation status is scoped to the target bundle identifier. When the target
+is stopped, observation returns `Status::Unknown` without launching it.
+An explicit request for a stopped target reports `OperationError::ApiUnavailable`.
+Treat Accessibility, Input Monitoring and event-posting results as
+process-wide observations. For app-scoped grants, verify event delivery and
+posting separately in the target operation. A running app can retain an
+observation after Settings changes. Use the relaunch guidance from `metadata`.
+
+### Set up the host bundle
+
+Use the selected descriptor and options with `metadata` to find the usage
+descriptions to include in the host's Info.plist. For a built bundle,
+`missing_usage_descriptions` reports keys with missing, non-string, empty
+or whitespace-only values in the raw Info.plist. To call it, declare
+`objc2-foundation` with `NSBundle` using the
+[adapter's compatible version](crates/macos/Cargo.toml).
+
+```rust
+use objc2_foundation::NSBundle;
+use system_permissions::{Descriptor, Error, Options, PhotoAccessLevel};
+
+fn main() -> Result<(), Error> {
+    let photos = Descriptor::built_in("photos")?;
+    let add_only = Options::Photos {
+        photo_access_level: PhotoAccessLevel::AddOnly,
+    };
+    let missing = system_permissions_macos::missing_usage_descriptions(
+        &photos,
+        Some(&add_only),
+        &NSBundle::mainBundle(),
+    )?;
+    println!("{missing:?}");
+    Ok(())
+}
+```
+
+Photos defaults to read/write with `NSPhotoLibraryUsageDescription`.
+For add-only access, pass `PhotoAccessLevel::AddOnly` and provide
+`NSPhotoLibraryAddUsageDescription`. Calendar and reminder requests ask for
+full access. Notifications require a running `.app` bundle with a bundle
+identifier. The adapter reads current notification authorization before
+requesting and reobserves after a successful request, preserving states such
+as `Status::Provisional`.
+
+#### Notification option wire contract
+
+Use `Options::Notifications { notification_options: 5 }` for alert and sound,
+or omit options for the default alert, badge and sound combination (`7`).
+The asynchronous macOS operations also use that default for explicit
+`Options::None`.
+
+`notificationOptions` is an unsigned 64-bit integer in JSON. Combine SDK bits
+with bitwise OR.
+
+| Option                             | Wire bit |
+| ---------------------------------- | -------: |
+| Alert                              |        1 |
+| Badge                              |        2 |
+| Sound                              |        4 |
+| Critical alert                     |        8 |
+| Provisional                        |       16 |
+| Provides app notification settings |       32 |
+
+Validation and serialization preserve all 64 bits. The macOS adapter maps
+only the named bits to native options. Saved native masks require translation
+from their known original meaning. `CarPlay`, `Announcement` and
+`TimeSensitive` have no assigned wire bits.
+
+### Track state across observations
+
+Use `MacosStore` when the UI needs ordered permission state across requests
+and refreshes. Call `track` with the selected descriptors, then read the
+initial snapshot and use `get` for individual results. Tracking deduplicates
+in first-occurrence order and retains results for unchanged scopes. New
+scopes start at `Status::Unknown`.
+
+This standalone example observes only Input Monitoring. An app should post
+the returned batch to its publication queue and let its UI loop continue.
+
+```rust
+use std::{error::Error, sync::mpsc};
+use system_permissions::Descriptor;
+use system_permissions_macos::MacosStore;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let store = MacosStore::new();
+    let permission = Descriptor::built_in("input_monitoring")?;
+    let initial = store.track(&[permission])?;
+    let (send, ready) = mpsc::channel();
+    store.refresh_all(
+        || false,
+        move |batch| {
+            let _ = send.send(batch);
+        },
+    );
+    let changes = ready.recv()??.complete(false)?;
+    println!("{initial:?}\n{changes:?}");
+    Ok(())
+}
+```
+
+`refresh_all` observes tracked scopes at their default options and skips
+pending requests. Use `access_scoped` with `WorkKind::Refresh` or
+`WorkKind::Request` for one tracked permission. Add-only Photos returns a
+separate result while preserving the read/write scope and its pending work.
+Use `MacosStore::from_state` with an existing `Arc<Mutex<Store>>` when
+native and host providers need to share state.
+
+Call `complete(cancelled)` on the batch on the same publication queue
+used for tracking, using the latest cancellation state. The refresh batch
+returns changes in tracking order. The scoped batch returns the scoped result
+and any changes. A newer operation supersedes earlier work in the same scope.
+Cancellation or dropping a batch retires its work without publishing, while
+synchronous publication already under way retains its outcome. Cancellation
+of a direct asynchronous operation can yield `Status::Unknown`. An OS dialog
+or permission change can outlive cancellation.
+
+## Windows privacy
+
+The Windows adapter observes camera, microphone and location for the current
+process through `AppCapability` on Windows 10 version 1903 or later.
+For status, run with package identity and declare `webcam`, `microphone`
+or `location` in the package manifest. A missing declaration maps to
+`Status::Restricted`. An unpackaged process or an unavailable API returns
+`OperationError::ApiUnavailable`. See the
+[fixture package manifest](crates/windows/examples/package_identity/AppxManifest.xml)
+for an example. The
+[package identity fixture](crates/windows/examples/package_identity.rs) shows
+how to check status and Settings admission from packaged and unpackaged apps.
+
+```rust
+use system_permissions::{Descriptor, Error, Options};
+
+fn main() -> Result<(), Error> {
+    let camera = Descriptor::built_in("camera")?;
+    let result = system_permissions_windows::status(&camera, &Options::None);
+    println!("{result:?}");
+    Ok(())
+}
+```
+
+- `request(&permission, &Options::None)` reports unsupported desktop consent
+  without contacting the OS. For camera, microphone and location the result
+  includes a Settings destination. Other built-ins, including notification
+  authorization and event posting, have no Windows effect in this adapter.
+- Call `admit_settings` with `Platform::Windows` to resolve a destination
+  during UI preparation. From an explicit host action, call
+  `open_settings(&permission, &Options::None)` on the caller's thread to
+  open the built-in page. Observe status when the user returns. For tracked
+  state, run native work outside the store lock.
+- The convenience functions report invalid input as
+  `OperationError::InvalidOptions`. Use `ValidatedPrivacy::new` when a
+  binding needs the original contract error or wants to execute with its
+  admitted capability.
+
+## Custom providers
+
+Use a validated namespaced ID such as `com.example.permission` and set the
+descriptor's `custom` field to `Some(Custom { .. })`. Supply the host's
+capabilities and usage-description keys and implement its native observation
+and request effects. `Descriptor::identity` identifies a descriptor by its ID
+and exact Automation target. The portable crate supplies validation,
+admission and deterministic state. The host owns synchronization and
+scheduling.
+
+Use `admit_access` to check platform support for both direct and tracked
+operations. Execute the provider only for `AccessAdmission::Proceed`, using
+its resolved options. Use the result from `AccessAdmission::Complete` as
+the direct return value or the tracked observation.
+
+- For a tracked operation, call `Store::track` and `Store::admit_scoped`.
+  If work is present, call `admit_access` with its canonical descriptor,
+  resolved options and the request flag (`true` for `WorkKind::Request`).
+  Clone the descriptor if it needs to outlive the store lock. Finish with
+  `Store::complete_scoped` using the original descriptor, the store
+  admission, the optional observation and current cancellation state.
+- For a passive batch, `Store::admit_all_refreshes` returns tokens and
+  canonical descriptors in tracking order, skipping pending requests.
+  Call `admit_access` for each descriptor with `request` set to `false`
+  and `None` for options to use platform defaults. Match observations to
+  tokens by position and pass them to `Store::complete_reservations`. Use
+  `None` for an individual missing observation or to abandon the full
+  batch. Completion retires current reservations even when their results
+  are unchanged or discarded. Stale completions leave tracked state intact.
+  Use `Store::snapshot` to read the full ordered state.
+- For Settings navigation, `admit_settings` resolves the destination without
+  opening it. Open trusted destinations only on an explicit host action.
+
+The [standalone Rust consumer](fixtures/consumers/rust/src/main.rs) shows
+validation, provider admission and stale completion with a fixture result.
+It also shows a passive Input Monitoring observation on macOS and invalid
+camera options rejected by the Windows adapter. Use it as `src/main.rs` in a
+binary project with the [Git dependencies above](#rust). Test requests and
+Settings navigation with injected effects, and use a dedicated fixture app for
+live observations.
+
+## License
+
+This SDK is licensed under the [MIT License](LICENSE). Keep the original and
+dependency notices in [ThirdParty](ThirdParty/) with redistributed binaries.
+The objc2 notice manifest records the verified archives and upstream revision.

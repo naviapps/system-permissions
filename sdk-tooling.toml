@@ -1,0 +1,23 @@
+[tooling]
+revision = "874d4a391e895ca9983234cae0c63295d56fd68a"
+
+[checks.rust_consumers]
+git_url = "https://github.com/naviapps/system-permissions.git"
+rust_packages = ["system-permissions", "system-permissions-macos", "system-permissions-windows"]
+
+[checks.windows_rust]
+name = "system-permissions-windows"
+check = ["--workspace"]
+build = ["--release", "--package", "system-permissions-windows", "--example", "package_identity"]
+executable = "release/examples/package_identity.exe"
+static_crt = true
+rust_consumer = true
+
+[distribution.macos]
+commands = [["sdk-tooling", "rust-consumers"]]
+
+[distribution.windows]
+commands = [
+  ["rustup", "install", "--no-self-update"],
+  ["sdk-tooling", "windows-rust", "--", "--check-msix"],
+]

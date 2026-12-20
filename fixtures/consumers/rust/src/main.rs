@@ -1,0 +1,95 @@
+use system_permissions::{
+    AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, ScopedAdmission,
+    Status, Store, WorkKind, admit_access, metadata,
+};
+
+fn main() {
+    let automation = Descriptor::automation("com.apple.TextEdit").unwrap();
+    assert_eq!(
+        metadata(&automation, Platform::Macos, None)
+            .unwrap()
+            .usage_description_keys,
+        ["NSAppleEventsUsageDescription"]
+    );
+
+    let notifications = Descriptor::built_in("notifications").unwrap();
+    let camera = Descriptor::built_in("camera").unwrap();
+    let all_bits = Options::Notifications {
+        notification_options: u64::MAX,
+    };
+    assert_eq!(all_bits.validate_for(&notifications), Ok(()));
+    assert_eq!(all_bits.validate_for(&camera), Err(Error::InvalidOptions));
+    assert_eq!(
+        metadata(&notifications, Platform::Macos, Some(&all_bits))
+            .unwrap()
+            .default_options,
+        Options::Notifications {
+            notification_options: 7,
+        }
+    );
+
+    assert_eq!(
+        admit_access(&notifications, Platform::Macos, false, Some(&all_bits)),
+        Ok(AccessAdmission::Proceed { options: all_bits })
+    );
+    let mut store = Store::new();
+    store.track(std::slice::from_ref(&camera)).unwrap();
+    let (admission, work) = store
+        .admit_scoped(&camera, Platform::Macos, None, WorkKind::Request, false)
+        .unwrap();
+    assert_eq!(work.unwrap().permission, &camera);
+    assert_eq!(
+        store
+            .admit_scoped(&camera, Platform::Macos, None, WorkKind::Refresh, false)
+            .unwrap()
+            .0,
+        ScopedAdmission::Suppressed
+    );
+    let grant = PermissionResult::Supported {
+        value: Status::Granted,
+    };
+    let completion = store
+        .complete_scoped(&camera, admission, Some(grant.clone()), false)
+        .unwrap();
+    assert_eq!(completion.changes.len(), 1);
+    assert_eq!(completion.result, Some(grant.clone()));
+    let stale = store
+        .complete_scoped(&camera, admission, Some(PermissionResult::unknown()), false)
+        .unwrap();
+    assert!(stale.changes.is_empty());
+    assert_eq!(stale.result, Some(grant));
+    assert!(matches!(
+        store
+            .admit_scoped(&camera, Platform::Macos, None, WorkKind::Refresh, false)
+            .unwrap()
+            .0,
+        ScopedAdmission::Stored { .. }
+    ));
+    #[cfg(target_os = "macos")]
+    {
+        let permission = Descriptor::built_in("input_monitoring").unwrap();
+        let status = system_permissions_macos::access(&permission, None, false).unwrap();
+        assert!(matches!(
+            status,
+            PermissionResult::Supported {
+                value: Status::Granted | Status::Denied
+            }
+        ));
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            system_permissions_windows::status(
+                &camera,
+                &Options::Notifications {
+                    notification_options: 1,
+                },
+            ),
+            PermissionResult::Failed {
+                error: system_permissions::OperationError::InvalidOptions,
+            }
+        );
+        println!("Native Rust Windows status rejected incompatible camera options.");
+    }
+    println!("Standalone Rust Git SystemPermissions consumer passed.");
+}
