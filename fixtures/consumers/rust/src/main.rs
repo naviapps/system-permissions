@@ -2,6 +2,11 @@ use system_permissions::{
     AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, ScopedAdmission,
     Status, Store, WorkKind, admit_access, metadata,
 };
+// The native fixture builds both adapters on every platform.
+#[cfg(all(feature = "native", not(target_os = "macos")))]
+use system_permissions_macos as _;
+#[cfg(all(feature = "native", not(windows)))]
+use system_permissions_windows as _;
 
 fn main() {
     let automation = Descriptor::automation("com.apple.TextEdit").unwrap();
