@@ -19,6 +19,9 @@ mise run check
 | Rust formatting, Clippy and offline tests | `mise run --skip-tools check-source` |
 | Unused dependencies and workflow lint     | `mise run check-quality`             |
 
+The [source-check workflow](.github/workflows/check.yml) runs `check-source` on
+macOS 26 and 27 and the Rust workspace tests on Windows x64.
+
 ## Distribution and Git consumer checks
 
 | Check                        | Command                                  |
@@ -28,14 +31,17 @@ mise run check
 
 Run distribution and consumer checks from a clean, committed SDK checkout.
 The [consumer fixture](fixtures/consumers/rust/src/main.rs) runs in an
-independent Cargo project whose Git sources are verified against the declared
-pins. The same command verifies the resolved dependency graph and runs the
-fixture in both modes. Portable mode selects only `system-permissions` from
-the SDK. Native mode also selects both adapters and runs the checks for the
-current platform. For a shallow checkout, add `--git-source` to the standalone
-Rust Git consumer command and point it at a complete local mirror or bundle
-containing the exact commit. To write a receipt, add `--evidence` to the same
-command with an unused path outside the checkout.
+independent Cargo project with verified Git pins and dependency graphs. Both
+modes run the portable assertions. Portable mode selects only
+`system-permissions` from the SDK. Native mode builds both adapter crates. On
+macOS it checks that `NSPhotoLibraryAddUsageDescription` is reported as missing
+from the fixture and passively observes Input Monitoring. On Windows it checks
+that invalid camera options are rejected before querying the OS.
+
+For a shallow checkout, add `--git-source` to the standalone Rust Git consumer
+command and point it at a complete local mirror or bundle containing the exact
+commit. To write a receipt, add `--evidence` with an unused path outside the
+checkout.
 
 ### Windows native acceptance
 
@@ -66,6 +72,5 @@ gh workflow run check-sdk-distribution.yml -R naviapps/rust-sdk-tooling \
   -f sdk=system-permissions -f "revision=$(git rev-parse HEAD)"
 ```
 
-[SDK Tooling configuration](sdk-tooling.toml) pins the producer and defines the
-verification plans. The [source-check workflow](.github/workflows/check.yml)
-runs separately from distribution acceptance.
+[SDK Tooling configuration](sdk-tooling.toml) pins the producer and defines both
+plans. The hosted macOS plan runs the Git consumer on macOS 27.
