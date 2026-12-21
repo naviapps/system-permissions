@@ -345,6 +345,7 @@ live observations.
 
 ## License
 
-This SDK is licensed under the [MIT License](LICENSE). Keep the original and
-dependency notices in [ThirdParty](ThirdParty/) with redistributed binaries.
-The objc2 notice manifest records the verified archives and upstream revision.
+Include the SDK's [MIT License](LICENSE) and the dependency notices in
+[ThirdParty](ThirdParty/) with redistributed binaries. The
+[objc2 notice manifest](ThirdParty/registry-upstream-notices.json) records the
+verified archives and upstream revision.

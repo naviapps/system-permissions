@@ -8,8 +8,8 @@ Use Git commit revisions for SDK development. Create version tags and releases
 only when explicitly requested for distribution.
 
 Cargo.toml and sdk-tooling.toml own package and verification contracts. Keep the
-Rust API, fixtures and README aligned. Keep the original license and registry
-notices in ThirdParty for SDK redistribution.
+Rust API, fixtures and README aligned. Keep the SDK license and registry
+dependency notices for redistribution.
 
 Use injected effects for permission requests and Settings navigation. Limit live
 checks to nonprompting observations in owned isolated fixtures and preserve grants.
