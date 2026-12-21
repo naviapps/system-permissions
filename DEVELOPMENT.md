@@ -46,7 +46,7 @@ mise run --skip-tools sdk-tooling -- windows-rust
 ```
 
 This runs the standalone consumer and
-[package identity fixture](crates/windows/examples/package_identity.rs),
+[package identity fixture](crates/windows/examples/package_identity/main.rs),
 including nonprompting status for an unpackaged x64 executable. ARM64 uses
 x64 emulation. The hosted Windows plan passes `--check-msix` to the same
 admitted x64 executable. The fixture checks unpackaged status, then stages

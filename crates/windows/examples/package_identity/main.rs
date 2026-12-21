@@ -1,10 +1,8 @@
 use std::{env, ffi::OsStr};
 
 #[cfg(windows)]
-#[path = "package_identity/msix.rs"]
 mod msix;
 #[cfg(any(windows, test))]
-#[path = "package_identity/msix_layout.rs"]
 mod msix_layout;
 
 fn main() {

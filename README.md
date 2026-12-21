@@ -229,7 +229,7 @@ or `location` in the package manifest. A missing declaration maps to
 `OperationError::ApiUnavailable`. See the
 [fixture package manifest](crates/windows/examples/package_identity/AppxManifest.xml)
 for an example. The
-[package identity fixture](crates/windows/examples/package_identity.rs) shows
+[package identity fixture](crates/windows/examples/package_identity/main.rs) shows
 how to check status and Settings admission from packaged and unpackaged apps.
 
 ```rust
