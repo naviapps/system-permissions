@@ -135,14 +135,11 @@ observation after Settings changes. Use the relaunch guidance from `metadata`.
 ### Set up the host bundle
 
 Use the selected descriptor and options with `metadata` to find the usage
-descriptions to include in the host's Info.plist. For a built bundle,
-`missing_usage_descriptions` reports keys with missing, non-string, empty
-or whitespace-only values in the raw Info.plist. To call it, declare
-`objc2-foundation` with `NSBundle` using the
-[adapter's compatible version](crates/macos/Cargo.toml).
+descriptions to include in the host's Info.plist.
+`missing_main_bundle_usage_descriptions` reports keys with missing, non-string,
+empty or whitespace-only values in the running host's raw Info.plist.
 
 ```rust
-use objc2_foundation::NSBundle;
 use system_permissions::{Descriptor, Error, Options, PhotoAccessLevel};
 
 fn main() -> Result<(), Error> {
@@ -150,15 +147,18 @@ fn main() -> Result<(), Error> {
     let add_only = Options::Photos {
         photo_access_level: PhotoAccessLevel::AddOnly,
     };
-    let missing = system_permissions_macos::missing_usage_descriptions(
+    let missing = system_permissions_macos::missing_main_bundle_usage_descriptions(
         &photos,
         Some(&add_only),
-        &NSBundle::mainBundle(),
     )?;
     println!("{missing:?}");
     Ok(())
 }
 ```
+
+To inspect a separate built bundle, pass its `NSBundle` to
+`missing_usage_descriptions`. Use the [adapter's compatible version of
+`objc2-foundation`](crates/macos/Cargo.toml) to create the bundle object.
 
 Photos defaults to read/write with `NSPhotoLibraryUsageDescription`.
 For add-only access, pass `PhotoAccessLevel::AddOnly` and provide

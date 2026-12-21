@@ -4,7 +4,7 @@
 mod settings;
 mod usage_descriptions;
 pub use settings::{open_settings, open_settings_app};
-pub use usage_descriptions::missing_usage_descriptions;
+pub use usage_descriptions::{missing_main_bundle_usage_descriptions, missing_usage_descriptions};
 
 use objc2_application_services::{
     AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,

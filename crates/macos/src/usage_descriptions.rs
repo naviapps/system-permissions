@@ -3,6 +3,14 @@ use objc2_foundation::{NSBundle, NSCharacterSet, NSString};
 use permissions_core::{Descriptor, Error, Options, Platform, metadata};
 use std::collections::HashSet;
 
+/// Reports required usage-description keys missing from the running host's raw Info.plist.
+pub fn missing_main_bundle_usage_descriptions(
+    permission: &Descriptor,
+    options: Option<&Options>,
+) -> Result<Vec<String>, Error> {
+    autoreleasepool(|_| missing_usage_descriptions(permission, options, &NSBundle::mainBundle()))
+}
+
 /// Reports required usage-description keys missing from the bundle's raw Info.plist.
 /// Absent, non-string, empty and whitespace-only values are missing. Keys retain metadata order.
 pub fn missing_usage_descriptions(

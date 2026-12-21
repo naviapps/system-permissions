@@ -67,6 +67,19 @@ fn main() {
     ));
     #[cfg(target_os = "macos")]
     {
+        let photos = Descriptor::built_in("photos").unwrap();
+        let add_only = Options::Photos {
+            photo_access_level: system_permissions::PhotoAccessLevel::AddOnly,
+        };
+        assert_eq!(
+            system_permissions_macos::missing_main_bundle_usage_descriptions(
+                &photos,
+                Some(&add_only),
+            )
+            .unwrap(),
+            ["NSPhotoLibraryAddUsageDescription"]
+        );
+
         let permission = Descriptor::built_in("input_monitoring").unwrap();
         let status = system_permissions_macos::access(&permission, None, false).unwrap();
         assert!(matches!(
