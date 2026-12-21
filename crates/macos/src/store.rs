@@ -34,7 +34,8 @@ impl MacosStore {
         self.lock()?.get(permission)
     }
 
-    /// Reserve passive refreshes on the calling queue, skipping pending requests.
+    /// Reserve passive refreshes for built-in permissions on the calling queue.
+    /// Pending requests and custom permissions keep their current reservations.
     /// Native effects run off the main thread and use platform defaults.
     /// Completion does not publish and may run inline or on a native queue.
     /// Callbacks run on any thread and must return promptly without panicking.
@@ -55,8 +56,9 @@ impl MacosStore {
         let work = if cancelled() {
             Ok(Vec::new())
         } else {
-            self.lock()
-                .and_then(|mut store| store.admit_all_refreshes())
+            self.lock().and_then(|mut store| {
+                store.admit_refreshes_matching(|permission| permission.custom.is_none())
+            })
         };
         let (tokens, permissions): (Vec<_>, Vec<_>) = match work {
             Ok(work) => work.into_iter().unzip(),

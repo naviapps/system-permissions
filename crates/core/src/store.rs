@@ -298,22 +298,32 @@ impl Store {
     }
 
     /// Admits refreshes in tracking order, leaving scopes with pending requests untouched.
-    /// Returns tokens and canonical descriptors for native providers.
+    /// Returns tokens and canonical descriptors for providers.
     /// Token exhaustion leaves every scope unchanged.
     pub fn admit_all_refreshes(&mut self) -> Result<Vec<(u64, Descriptor)>, Error> {
-        let count = self
+        self.admit_refreshes_matching(|_| true)
+    }
+
+    /// Reserves refreshes only for canonical descriptors selected by the provider.
+    /// Returns tokens and descriptors in tracking order, skipping pending requests.
+    /// Token exhaustion leaves every scope unchanged.
+    pub fn admit_refreshes_matching(
+        &mut self,
+        mut matches: impl FnMut(&Descriptor) -> bool,
+    ) -> Result<Vec<(u64, Descriptor)>, Error> {
+        let indices: Vec<_> = self
             .entries
             .iter()
-            .filter(|entry| !entry.request_pending())
-            .count();
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                (!entry.request_pending() && matches(&entry.value.permission)).then_some(index)
+            })
+            .collect();
         self.last_token
-            .checked_add(count as u64)
+            .checked_add(indices.len() as u64)
             .ok_or(Error::TokenExhausted)?;
-        let mut admissions = Vec::with_capacity(count);
-        for index in 0..self.entries.len() {
-            if self.entries[index].request_pending() {
-                continue;
-            }
+        let mut admissions = Vec::with_capacity(indices.len());
+        for index in indices {
             let token = self.reserve(index, WorkKind::Refresh)?;
             admissions.push((token, self.entries[index].value.permission.clone()));
         }
@@ -480,7 +490,7 @@ mod tests {
         let camera = Descriptor::built_in("camera").unwrap();
         let microphone = Descriptor::built_in("microphone").unwrap();
         let mut store = Store::new();
-        store.track(&[camera.clone(), microphone]).unwrap();
+        store.track(&[camera.clone(), microphone.clone()]).unwrap();
         let ScopedAdmission::Stored { token } =
             admit(&mut store, &camera, WorkKind::Refresh).unwrap()
         else {
@@ -493,5 +503,13 @@ mod tests {
         assert_eq!(store.entries[0].reservation.unwrap().token, token);
         assert!(!store.entries[0].request_pending());
         assert!(store.entries[1].reservation.is_none());
+
+        assert_eq!(
+            store
+                .admit_refreshes_matching(|permission| permission == &microphone)
+                .unwrap(),
+            [(u64::MAX, microphone)],
+        );
+        assert_eq!(store.entries[0].reservation.unwrap().token, token);
     }
 }

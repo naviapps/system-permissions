@@ -1,5 +1,5 @@
 use super::*;
-use permissions_core::{PhotoAccessLevel, Status};
+use permissions_core::{Capability, Custom, PhotoAccessLevel, Status};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, Sender},
@@ -124,6 +124,85 @@ fn refresh_waits_for_all_observations_then_uses_current_tracking_order() {
             },
         ],
     );
+}
+
+#[test]
+fn native_batch_preserves_custom_observations_and_pending_host_refreshes() {
+    let state = Arc::new(Mutex::new(Store::new()));
+    let store = MacosStore::from_state(Arc::clone(&state));
+    let custom = Descriptor {
+        id: "com.example.permission".into(),
+        target_application: None,
+        custom: Some(Custom {
+            capability: Capability {
+                supports_status_check: true,
+                supports_request: false,
+                system_settings_url: None,
+                requires_relaunch: false,
+            },
+            usage_description_keys: Vec::new(),
+        }),
+    };
+    let camera = Descriptor::built_in("camera").unwrap();
+    store.track(&[custom.clone(), camera.clone()]).unwrap();
+
+    let host_refresh = {
+        let mut state = state.lock().unwrap();
+        let (admission, _) = state
+            .admit_scoped(&custom, Platform::Macos, None, WorkKind::Refresh, false)
+            .unwrap();
+        state
+            .complete_scoped(&custom, admission, Some(GRANTED), false)
+            .unwrap();
+        state
+            .admit_scoped(&custom, Platform::Macos, None, WorkKind::Refresh, false)
+            .unwrap()
+            .0
+    };
+
+    let (jobs, work) = mpsc::channel();
+    let (send, receive) = mpsc::channel();
+    store.refresh_all_with(
+        SimulatedAccess(jobs),
+        || false,
+        move |batch| send.send(batch).unwrap(),
+    );
+    let observed: Vec<_> = work
+        .try_iter()
+        .map(|observation| {
+            let permission = observation.work.permission.clone();
+            observation.resolve(GRANTED);
+            permission
+        })
+        .collect();
+    assert_eq!(observed, [camera]);
+    assert_eq!(
+        receive
+            .try_recv()
+            .unwrap()
+            .unwrap()
+            .complete(false)
+            .unwrap(),
+        [StoreChange {
+            index: 1,
+            result: GRANTED,
+        }],
+    );
+    assert_eq!(store.get(&custom).unwrap(), Some(GRANTED));
+
+    let completion = state
+        .lock()
+        .unwrap()
+        .complete_scoped(&custom, host_refresh, Some(DENIED), false)
+        .unwrap();
+    assert_eq!(
+        completion.changes,
+        [StoreChange {
+            index: 0,
+            result: DENIED,
+        }],
+    );
+    assert_eq!(store.get(&custom).unwrap(), Some(DENIED));
 }
 
 #[test]

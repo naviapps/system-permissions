@@ -240,8 +240,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-`refresh_all` observes tracked scopes at their default options and skips
-pending requests. Use `access_scoped` with `WorkKind::Refresh` or
+`refresh_all` observes tracked built-in permissions at their default options.
+It skips pending requests and leaves custom observations and reservations to
+the host. Use `access_scoped` with `WorkKind::Refresh` or
 `WorkKind::Request` for one tracked permission. Add-only Photos returns a
 separate result while preserving the read/write scope and its pending work.
 Use `MacosStore::from_state` with an existing `Arc<Mutex<Store>>` when
@@ -318,8 +319,12 @@ the direct return value or the tracked observation.
   Clone the descriptor if it needs to outlive the store lock. Finish with
   `Store::complete_scoped` using the original descriptor, the store
   admission, the optional observation and current cancellation state.
-- For a passive batch, `Store::admit_all_refreshes` returns tokens and
-  canonical descriptors in tracking order, skipping pending requests.
+- For a passive batch in a shared store, use `Store::admit_refreshes_matching`
+  to select the provider's scopes. For example, pass
+  `|permission| permission.custom.is_some()` when the host owns all custom
+  permissions. Use `Store::admit_all_refreshes` when one provider handles every
+  scope. Both methods return tokens and canonical descriptors in tracking
+  order, skipping pending requests.
   Call `admit_access` for each descriptor with `request` set to `false`
   and `None` for options to use platform defaults. Match observations to
   tokens by position and pass them to `Store::complete_reservations`. Use
