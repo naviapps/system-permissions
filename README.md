@@ -13,8 +13,9 @@ and decides when to request access and how to recover.
 
 ## Rust
 
-Use Rust 1.99 or later and pin dependencies to the same full published SDK
-commit. Include the adapter for each platform your app supports. The
+Use Rust 1.99 or later and pin dependencies to the same full
+[published SDK commit](https://github.com/naviapps/system-permissions/commits/main/).
+Include the adapter for each platform your app supports. The
 [portable crate](crates/core/Cargo.toml) works without native dependencies or
 a desktop session.
 
@@ -51,15 +52,22 @@ profile = "minimal"
 ```
 
 Put rustup's Cargo bin directory first on `PATH` for the current shell.
+On macOS or Linux, run the following commands.
 
 ```sh
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 cargo init --edition 2024
 ```
 
-On Windows, put `%USERPROFILE%\.cargo\bin` first in your shell's `Path`, or
-use the `bin` directory under `CARGO_HOME` if set. Then run the same `cargo init`
-command.
+On Windows, use the Rust MSVC toolchain and install its
+[C++ build tools and Windows SDK prerequisites](https://rust-lang.github.io/rustup/installation/windows-msvc.html).
+In PowerShell, run these commands from the example directory.
+
+```powershell
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+$env:Path = "$(Join-Path $cargoHome 'bin');$env:Path"
+cargo init --edition 2024
+```
 
 Add the portable `system-permissions` dependency above, save the example as
 `src/main.rs` and run `cargo run` from the project directory.
@@ -260,6 +268,9 @@ or `location` in the package manifest. A missing declaration maps to
 for an example. The
 [package identity fixture](crates/windows/examples/package_identity/main.rs) shows
 how to check status and Settings admission from packaged and unpackaged apps.
+
+With the Windows adapter in `Cargo.toml`, save this example as `src/main.rs`
+and run `cargo run`. The unpackaged example reports `ApiUnavailable`.
 
 ```rust
 use system_permissions::{Descriptor, Error, Options};
