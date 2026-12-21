@@ -30,7 +30,9 @@ const CANCELLED: PermissionResult = PermissionResult::Supported {
 /// Contact and event store requests stay on the main queue while awaiting permission.
 /// Event posting requests check the existing grant on the main queue before prompting.
 /// Keep Automation calls off the main thread.
-/// Completion can run on the caller's thread, main queue or a framework callback thread.
+/// Handle a returned `Err` immediately. Only calls returning `Ok(())` use the
+/// completion callback, which can run inline, on the main queue or on a
+/// framework callback thread.
 /// Observe cancellation before dispatch and around preflight checks.
 /// An already dispatched framework request cannot be undone.
 pub fn access_async(

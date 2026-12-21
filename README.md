@@ -128,10 +128,13 @@ fn main() -> Result<(), Error> {
   existing grant and cancellation on the main queue before prompting.
 - Use `access_live` for one operation with SDK scheduling. Pass
   `WorkKind::Refresh` to observe or `WorkKind::Request` from an explicit
-  host action, along with a cancellation predicate and a result callback.
-  Use `access_async` to start on the caller's thread with a boolean request
-  flag. Keep the app's event loop running. Callbacks may run inline or on a
-  native queue. Return promptly and forward UI updates to the host's UI queue.
+  host action, along with a cancellation predicate and a callback that receives
+  `Result<PermissionResult, Error>`.
+- Use `access_async` to start on the caller's thread with a boolean request
+  flag. Handle a returned `Err` immediately. Only calls returning `Ok(())`
+  use the callback, which can run inline or on a native queue. Keep the app's
+  event loop running, return promptly and forward UI updates to the host's
+  UI queue.
 - From an explicit action on the main thread, call
   `open_settings(&permission, None)` for its destination or
   `open_settings_app()` for the app itself. Event posting opens the app
