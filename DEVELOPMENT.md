@@ -9,7 +9,7 @@ From the repository root with mise and Xcode on macOS, review
 
 ```sh
 mise trust mise.toml
-mise install
+mise install --include-task-tools
 mise exec -- cargo fetch --locked
 mise run check
 ```
