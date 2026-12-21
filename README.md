@@ -177,8 +177,9 @@ To inspect a separate built bundle, pass its `NSBundle` to
 
 Photos defaults to read/write with `NSPhotoLibraryUsageDescription`.
 For add-only access, pass `PhotoAccessLevel::AddOnly` and provide
-`NSPhotoLibraryAddUsageDescription`. Calendar and reminder requests ask for
-full access. Notifications require a running `.app` bundle with a bundle
+`NSPhotoLibraryAddUsageDescription`. Calendar and reminder requests use
+EventKit's full-access APIs, which require macOS 14 or later.
+Notifications require a running `.app` bundle with a bundle
 identifier. The adapter reads current notification authorization before
 requesting and reobserves after a successful request, preserving states such
 as `Status::Provisional`.
