@@ -1,10 +1,14 @@
 //! Stage the fixture payload before the hosted worker signs and installs it.
 
-use std::io::{self, Write};
+use std::io;
 #[cfg(windows)]
 use std::path::Path;
 
-const LOGO_SIZES: [u32; 3] = [44, 50, 150];
+const LOGOS: [(&str, &[u8]); 3] = [
+    ("Logo44.png", include_bytes!("assets/Logo44.png")),
+    ("Logo50.png", include_bytes!("assets/Logo50.png")),
+    ("Logo150.png", include_bytes!("assets/Logo150.png")),
+];
 
 pub(super) struct Package {
     pub identity: String,
@@ -44,37 +48,20 @@ impl Package {
 
 #[cfg(windows)]
 pub(super) fn stage(layout: &Path, suffix: &str, executable: &Path) -> io::Result<Package> {
-    use std::{
-        fs::{self, File},
-        io::BufWriter,
-    };
+    use std::fs;
 
     let package = Package::new(suffix)?;
     fs::create_dir(layout)?;
     fs::copy(executable, layout.join("package_identity.exe"))?;
-    for size in LOGO_SIZES {
-        let file = File::create(layout.join(format!("Logo{size}.png")))?;
-        let mut output = BufWriter::new(file);
-        write_logo(&mut output, size).map_err(io::Error::other)?;
-        output.flush()?;
+    for (name, bytes) in LOGOS {
+        fs::write(layout.join(name), bytes)?;
     }
     fs::write(layout.join("AppxManifest.xml"), package.manifest())?;
     Ok(package)
 }
 
-fn write_logo(output: impl Write, size: u32) -> Result<(), png::EncodingError> {
-    let mut png = png::Encoder::new(output, size, size);
-    png.set_color(png::ColorType::Rgba);
-    png.set_depth(png::BitDepth::Eight);
-    let mut png = png.write_header()?;
-    png.write_image_data(&vec![0; (4 * size * size) as usize])?;
-    png.finish()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
-
     use super::*;
 
     #[test]
@@ -91,16 +78,14 @@ mod tests {
     }
 
     #[test]
-    fn logos_have_the_requested_dimensions_and_transparent_pixels() {
-        for size in LOGO_SIZES {
-            let mut bytes = Vec::new();
-            write_logo(&mut bytes, size).unwrap();
-            let mut png = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
-            let mut pixels = vec![0xff; png.output_buffer_size().unwrap()];
-            let frame = png.next_frame(&mut pixels).unwrap();
-            assert_eq!((frame.width, frame.height), (size, size));
-            assert_eq!(frame.color_type, png::ColorType::Rgba);
-            assert!(pixels.iter().all(|&pixel| pixel == 0));
+    fn bundled_logos_match_manifest_references() {
+        let manifest = Package::new("0123456789ab").unwrap().manifest();
+        assert_eq!(manifest.matches(".png").count(), LOGOS.len());
+        for (name, _) in LOGOS {
+            assert!(
+                manifest.contains(name),
+                "missing manifest reference to {name}"
+            );
         }
     }
 }
