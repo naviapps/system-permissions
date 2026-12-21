@@ -1,6 +1,6 @@
 use system_permissions::{
-    AccessAdmission, Descriptor, Error, Options, PermissionResult, Platform, ScopedAdmission,
-    Status, Store, WorkKind, admit_access, metadata,
+    AccessAdmission, Capability, Custom, Descriptor, Error, Options, PermissionResult, Platform,
+    ScopedAdmission, Status, Store, WorkKind, admit_access, metadata,
 };
 // The native fixture builds both adapters on every platform.
 #[cfg(all(feature = "native", not(target_os = "macos")))]
@@ -37,15 +37,36 @@ fn main() {
         admit_access(&notifications, Platform::Macos, false, Some(&all_bits)),
         Ok(AccessAdmission::Proceed { options: all_bits })
     );
+
+    let custom = Descriptor {
+        id: "com.example.permission".into(),
+        target_application: None,
+        custom: Some(Custom {
+            capability: Capability {
+                supports_status_check: true,
+                supports_request: true,
+                system_settings_url: None,
+                requires_relaunch: false,
+            },
+            usage_description_keys: Vec::new(),
+        }),
+    };
     let mut store = Store::new();
-    store.track(std::slice::from_ref(&camera)).unwrap();
+    store.track(&[camera.clone(), custom.clone()]).unwrap();
     let (admission, work) = store
-        .admit_scoped(&camera, Platform::Macos, None, WorkKind::Request, false)
+        .admit_scoped(&custom, Platform::Macos, None, WorkKind::Request, false)
         .unwrap();
-    assert_eq!(work.unwrap().permission, &camera);
+    let work = work.unwrap();
+    assert_eq!(work.permission, &custom);
+    assert_eq!(
+        admit_access(work.permission, Platform::Macos, true, Some(&work.options)),
+        Ok(AccessAdmission::Proceed {
+            options: Options::None,
+        })
+    );
     assert_eq!(
         store
-            .admit_scoped(&camera, Platform::Macos, None, WorkKind::Refresh, false)
+            .admit_scoped(&custom, Platform::Macos, None, WorkKind::Refresh, false)
             .unwrap()
             .0,
         ScopedAdmission::Suppressed
@@ -54,18 +75,23 @@ fn main() {
         value: Status::Granted,
     };
     let completion = store
-        .complete_scoped(&camera, admission, Some(grant.clone()), false)
+        .complete_scoped(&custom, admission, Some(grant.clone()), false)
         .unwrap();
     assert_eq!(completion.changes.len(), 1);
+    assert_eq!(completion.changes[0].index, 1);
     assert_eq!(completion.result, Some(grant.clone()));
     let stale = store
-        .complete_scoped(&camera, admission, Some(PermissionResult::unknown()), false)
+        .complete_scoped(&custom, admission, Some(PermissionResult::unknown()), false)
         .unwrap();
     assert!(stale.changes.is_empty());
     assert_eq!(stale.result, Some(grant));
+    assert_eq!(
+        store.get(&camera).unwrap(),
+        Some(PermissionResult::unknown())
+    );
     assert!(matches!(
         store
-            .admit_scoped(&camera, Platform::Macos, None, WorkKind::Refresh, false)
+            .admit_scoped(&custom, Platform::Macos, None, WorkKind::Refresh, false)
             .unwrap()
             .0,
         ScopedAdmission::Stored { .. }

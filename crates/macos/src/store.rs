@@ -94,7 +94,8 @@ impl MacosStore {
         }
     }
 
-    /// Reserve one tracked refresh or explicit request on the calling queue.
+    /// Reserve a refresh or explicit request for a tracked built-in permission
+    /// on the calling queue. Use the portable `Store` for custom provider work.
     /// An isolated scope, such as add-only Photos, never changes tracked state.
     /// Applies the same callback contract as [Self::refresh_all].
     pub fn access_scoped(

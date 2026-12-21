@@ -244,10 +244,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 `refresh_all` observes tracked built-in permissions at their default options.
 It skips pending requests and leaves custom observations and reservations to
 the host. Use `access_scoped` with `WorkKind::Refresh` or
-`WorkKind::Request` for one tracked permission. Add-only Photos returns a
-separate result while preserving the read/write scope and its pending work.
+`WorkKind::Request` for one tracked built-in permission. Add-only Photos
+returns a separate result and keeps the read/write scope and its pending work.
 Use `MacosStore::from_state` with an existing `Arc<Mutex<Store>>` when
-native and host providers need to share state.
+native and host providers need to share state. Use the portable `Store` to
+admit and complete [custom provider](#custom-providers) work in that state.
 
 Call `complete(cancelled)` on the batch on the same publication queue
 used for tracking, using the latest cancellation state. The refresh batch
@@ -337,7 +338,8 @@ the direct return value or the tracked observation.
   opening it. Open trusted destinations only on an explicit host action.
 
 The [standalone Rust consumer](fixtures/consumers/rust/src/main.rs) shows
-validation, provider admission and stale completion with a fixture result.
+validation, custom provider admission and stale completion with a fixture
+result in a store that also tracks a built-in permission.
 See the [Git consumer checks](DEVELOPMENT.md#distribution-and-git-consumer-checks)
 to run it. Test requests and Settings navigation with injected effects, and use
 a dedicated fixture app for live observations.
