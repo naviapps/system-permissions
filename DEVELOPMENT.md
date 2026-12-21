@@ -29,10 +29,13 @@ mise run check
 Run distribution and consumer checks from a clean, committed SDK checkout.
 The [consumer fixture](fixtures/consumers/rust/src/main.rs) runs in an
 independent Cargo project whose Git sources are verified against the declared
-pins. For a shallow checkout, add `--git-source` to the standalone Rust Git
-consumer command and point it at a complete local mirror or bundle containing
-the exact commit. To write a receipt, add `--evidence` to the same command
-with an unused path outside the checkout.
+pins. The same command verifies the resolved dependency graph and runs the
+fixture in both modes. Portable mode selects only `system-permissions` from
+the SDK. Native mode also selects both adapters and runs the checks for the
+current platform. For a shallow checkout, add `--git-source` to the standalone
+Rust Git consumer command and point it at a complete local mirror or bundle
+containing the exact commit. To write a receipt, add `--evidence` to the same
+command with an unused path outside the checkout.
 
 ### Windows native acceptance
 

@@ -338,11 +338,12 @@ the direct return value or the tracked observation.
 
 The [standalone Rust consumer](fixtures/consumers/rust/src/main.rs) shows
 validation, provider admission and stale completion with a fixture result.
-It also shows a passive Input Monitoring observation on macOS and invalid
-camera options rejected by the Windows adapter. Use it as `src/main.rs` in a
-binary project with the [Git dependencies above](#rust). Test requests and
-Settings navigation with injected effects, and use a dedicated fixture app for
-live observations.
+The [consumer check](DEVELOPMENT.md#distribution-and-git-consumer-checks) runs
+these assertions with the portable crate alone and with the adapters enabled.
+Native mode also checks a passive Input Monitoring observation on macOS and
+rejection of invalid camera options on Windows. Test requests and Settings
+navigation with injected effects, and use a dedicated fixture app for live
+observations.
 
 ## License
 

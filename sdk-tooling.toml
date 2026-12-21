@@ -5,6 +5,13 @@ revision = "cfae8979e3b89fcf4978b24547738830c340f491"
 git_url = "https://github.com/naviapps/system-permissions.git"
 rust_packages = ["system-permissions", "system-permissions-macos", "system-permissions-windows"]
 
+[checks.rust_consumers.rust_modes.portable]
+packages = ["system-permissions"]
+
+[checks.rust_consumers.rust_modes.native]
+features = ["native"]
+packages = ["system-permissions", "system-permissions-macos", "system-permissions-windows"]
+
 [checks.windows_rust]
 name = "system-permissions-windows"
 check = ["--workspace"]

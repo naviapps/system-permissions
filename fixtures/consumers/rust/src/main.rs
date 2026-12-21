@@ -65,7 +65,8 @@ fn main() {
             .0,
         ScopedAdmission::Stored { .. }
     ));
-    #[cfg(target_os = "macos")]
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
     {
         let photos = Descriptor::built_in("photos").unwrap();
         let add_only = Options::Photos {
@@ -89,7 +90,7 @@ fn main() {
             }
         ));
     }
-    #[cfg(windows)]
+    #[cfg(all(feature = "native", windows))]
     {
         assert_eq!(
             system_permissions_windows::status(
@@ -104,5 +105,8 @@ fn main() {
         );
         println!("Native Rust Windows status rejected incompatible camera options.");
     }
-    println!("Standalone Rust Git SystemPermissions consumer passed.");
+    #[cfg(feature = "native")]
+    println!("Native Rust Git SystemPermissions consumer passed.");
+    #[cfg(not(feature = "native"))]
+    println!("Portable Rust Git SystemPermissions consumer passed.");
 }
