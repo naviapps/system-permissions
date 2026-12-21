@@ -31,9 +31,31 @@ system-permissions-windows = { git = "https://github.com/naviapps/system-permiss
 
 Use `BUILT_IN_IDS` to discover built-ins. Construct a permission with
 `Descriptor::built_in`, or use `Descriptor::automation` with the exact target
-bundle identifier for Automation. To try this example, create a binary with
-`cargo new --bin permissions-example`, add the core dependency above, save
-the example as `src/main.rs` and run `cargo run` from the project directory.
+bundle identifier for Automation.
+
+To try the metadata example, create a directory outside the SDK checkout and
+any existing Cargo workspace.
+
+```sh
+mkdir permissions-example
+cd permissions-example
+```
+
+With rustup, save a `rust-toolchain.toml` with the Rust release [pinned by the
+SDK revision](rust-toolchain.toml) before initializing the project.
+
+```toml
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+```
+
+```sh
+cargo init --edition 2024
+```
+
+Add the portable `system-permissions` dependency above, save the example as
+`src/main.rs` and run `cargo run` from the project directory.
 
 ```rust
 use system_permissions::{Descriptor, Error, Platform, metadata};
