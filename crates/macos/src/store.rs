@@ -96,6 +96,7 @@ impl MacosStore {
 
     /// Reserve a refresh or explicit request for a tracked built-in permission
     /// on the calling queue. Use the portable `Store` for custom provider work.
+    /// A tracked custom permission returns its current result without reserving work.
     /// An isolated scope, such as add-only Photos, never changes tracked state.
     /// Applies the same callback contract as [Self::refresh_all].
     pub fn access_scoped(
@@ -159,6 +160,18 @@ impl MacosStore {
         cancelled: bool,
     ) -> Result<(ScopedAdmission, Option<AccessWork>), Error> {
         let mut store = self.lock()?;
+        if permission.custom.is_some() {
+            let admission = if store.get(permission)?.is_none() {
+                ScopedAdmission::Untracked
+            } else {
+                match options.unwrap_or(&Options::None).validate_for(permission) {
+                    Ok(()) => ScopedAdmission::Suppressed,
+                    Err(Error::InvalidOptions) => ScopedAdmission::InvalidOptions,
+                    Err(error) => return Err(error),
+                }
+            };
+            return Ok((admission, None));
+        }
         let (admission, work) =
             store.admit_scoped(permission, Platform::Macos, options, kind, cancelled)?;
         Ok((

@@ -99,6 +99,9 @@ fn main() {
 
     #[cfg(all(feature = "native", target_os = "macos"))]
     {
+        use std::{sync::mpsc, time::Duration};
+        use system_permissions_macos::MacosStore;
+
         let photos = Descriptor::built_in("photos").unwrap();
         let add_only = Options::Photos {
             photo_access_level: system_permissions::PhotoAccessLevel::AddOnly,
@@ -120,6 +123,29 @@ fn main() {
                 value: Status::Granted | Status::Denied
             }
         ));
+
+        let store = MacosStore::new();
+        store.track(std::slice::from_ref(&permission)).unwrap();
+        let (send, ready) = mpsc::channel();
+        store.refresh_all(|| false, move |batch| send.send(batch).unwrap());
+        let changes = ready
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+            .complete(false)
+            .unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].index, 0);
+        assert!(matches!(
+            changes[0].result,
+            PermissionResult::Supported {
+                value: Status::Granted | Status::Denied
+            }
+        ));
+        assert_eq!(
+            store.get(&permission).unwrap(),
+            Some(changes[0].result.clone())
+        );
     }
     #[cfg(all(feature = "native", windows))]
     {

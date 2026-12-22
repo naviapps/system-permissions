@@ -142,6 +142,10 @@ fn main() -> Result<(), Error> {
   launch. Offer a manual **Privacy & Security** path if a pane fails to
   open, and observe again after the user returns.
 
+The macOS adapter runs built-in permission effects. Valid direct access and Settings
+operations for a custom permission return `Unsupported` with its capability.
+The host supplies the effects for [custom providers](#custom-providers).
+
 Automation status is scoped to the target bundle identifier. When the target
 is stopped, observation returns `Status::Unknown` without launching it.
 An explicit request for a stopped target reports `OperationError::ApiUnavailable`.
@@ -249,6 +253,8 @@ It skips pending requests and leaves custom observations and reservations to
 the host. Use `access_scoped` with `WorkKind::Refresh` or
 `WorkKind::Request` for one tracked built-in permission. Add-only Photos
 returns a separate result and keeps the read/write scope and its pending work.
+For a tracked custom permission, `access_scoped` with valid options returns the
+current host-managed result without reserving work or modifying the store.
 Use `MacosStore::from_state` with an existing `Arc<Mutex<Store>>` when
 native and host providers need to share state. Use the portable `Store` to
 admit and complete [custom provider](#custom-providers) work in that state.

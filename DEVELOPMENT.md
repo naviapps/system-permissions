@@ -35,8 +35,9 @@ independent Cargo project with verified Git pins and dependency graphs. Both
 modes run the portable assertions. Portable mode selects only
 `system-permissions` from the SDK. Native mode builds both adapter crates. On
 macOS it checks that `NSPhotoLibraryAddUsageDescription` is reported as missing
-from the fixture and passively observes Input Monitoring. On Windows it checks
-that invalid camera options are rejected before querying the OS.
+from the fixture and passively observes Input Monitoring directly and through
+the tracked store. On Windows it checks that invalid camera options are rejected
+before querying the OS.
 
 For a shallow checkout, add `--git-source` to the standalone Rust Git consumer
 command and point it at a complete local mirror or bundle containing the exact

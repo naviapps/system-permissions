@@ -206,6 +206,118 @@ fn native_batch_preserves_custom_observations_and_pending_host_refreshes() {
 }
 
 #[test]
+fn native_scoped_access_preserves_custom_observations_and_pending_host_requests() {
+    let state = Arc::new(Mutex::new(Store::new()));
+    let store = MacosStore::from_state(Arc::clone(&state));
+    let custom = Descriptor {
+        id: "com.example.permission".into(),
+        target_application: None,
+        custom: Some(Custom {
+            capability: Capability {
+                supports_status_check: true,
+                supports_request: true,
+                system_settings_url: None,
+                requires_relaunch: false,
+            },
+            usage_description_keys: Vec::new(),
+        }),
+    };
+    store.track(std::slice::from_ref(&custom)).unwrap();
+    let host_request = {
+        let mut state = state.lock().unwrap();
+        let (admission, _) = state
+            .admit_scoped(&custom, Platform::Macos, None, WorkKind::Refresh, false)
+            .unwrap();
+        state
+            .complete_scoped(&custom, admission, Some(GRANTED), false)
+            .unwrap();
+        state
+            .admit_scoped(&custom, Platform::Macos, None, WorkKind::Request, false)
+            .unwrap()
+            .0
+    };
+
+    let (jobs, work) = mpsc::channel();
+    let provider = SimulatedAccess(jobs);
+    for kind in [WorkKind::Refresh, WorkKind::Request] {
+        let completion = scoped(&store, &provider, &custom, None, kind)
+            .try_recv()
+            .unwrap()
+            .unwrap()
+            .complete(false)
+            .unwrap();
+        assert_eq!(completion.result, Some(GRANTED));
+        assert!(completion.changes.is_empty());
+    }
+
+    let invalid = scoped(
+        &store,
+        &provider,
+        &custom,
+        Some(&Options::Notifications {
+            notification_options: 1,
+        }),
+        WorkKind::Request,
+    )
+    .try_recv()
+    .unwrap()
+    .unwrap()
+    .complete(false)
+    .unwrap();
+    assert_eq!(
+        invalid.result,
+        Some(PermissionResult::Failed {
+            error: OperationError::InvalidOptions,
+        })
+    );
+    assert!(invalid.changes.is_empty());
+
+    let mut malformed = custom.clone();
+    malformed.target_application = Some("com.example.app".into());
+    assert!(matches!(
+        scoped(&store, &provider, &malformed, None, WorkKind::Request)
+            .try_recv()
+            .unwrap(),
+        Err(Error::InvalidDescriptor)
+    ));
+    let mut untracked = custom.clone();
+    untracked.id = "com.example.untracked".into();
+    let completion = scoped(&store, &provider, &untracked, None, WorkKind::Request)
+        .try_recv()
+        .unwrap()
+        .unwrap()
+        .complete(false)
+        .unwrap();
+    assert_eq!(completion.result, None);
+    assert!(completion.changes.is_empty());
+    assert!(work.try_recv().is_err());
+    assert_eq!(store.get(&custom).unwrap(), Some(GRANTED));
+
+    let completion = state
+        .lock()
+        .unwrap()
+        .complete_scoped(&custom, host_request, Some(DENIED), false)
+        .unwrap();
+    assert_eq!(
+        completion.changes,
+        [StoreChange {
+            index: 0,
+            result: DENIED,
+        }],
+    );
+    assert_eq!(store.get(&custom).unwrap(), Some(DENIED));
+    let completion = scoped(&store, &provider, &custom, None, WorkKind::Refresh)
+        .try_recv()
+        .unwrap()
+        .unwrap()
+        .complete(false)
+        .unwrap();
+    assert_eq!(completion.result, Some(DENIED));
+    assert!(completion.changes.is_empty());
+    assert!(work.try_recv().is_err());
+}
+
+#[test]
 fn requests_suppress_refresh_and_stale_batches_never_overwrite() {
     let (store, permissions) = permissions(&["camera", "microphone"]);
     let (camera, microphone) = (&permissions[0], &permissions[1]);

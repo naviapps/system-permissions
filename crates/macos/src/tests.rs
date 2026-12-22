@@ -37,6 +37,57 @@ fn invalid_options_are_rejected_before_native_requests() {
 }
 
 #[test]
+fn native_access_leaves_custom_effects_to_the_host() {
+    use permissions_core::{Capability, Custom};
+    use std::sync::mpsc;
+
+    let capability = Capability {
+        supports_status_check: true,
+        supports_request: true,
+        system_settings_url: Some("example:settings".into()),
+        requires_relaunch: false,
+    };
+    let permission = Descriptor {
+        id: "host.custom".into(),
+        target_application: None,
+        custom: Some(Custom {
+            capability: capability.clone(),
+            usage_description_keys: Vec::new(),
+        }),
+    };
+    let unsupported = PermissionResult::Unsupported { capability };
+    let invalid = Options::Notifications {
+        notification_options: 1,
+    };
+
+    for request in [false, true] {
+        for (options, expected) in [
+            (None, unsupported.clone()),
+            (
+                Some(&invalid),
+                PermissionResult::Failed {
+                    error: OperationError::InvalidOptions,
+                },
+            ),
+        ] {
+            assert_eq!(access(&permission, options, request), Ok(expected.clone()));
+            let (send, receive) = mpsc::channel();
+            access_async(
+                &permission,
+                options,
+                request,
+                || false,
+                move |result| {
+                    send.send(result).unwrap();
+                },
+            )
+            .unwrap();
+            assert_eq!(receive.try_recv().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn usage_description_audit_checks_raw_bundle_values_in_metadata_order() {
     use objc2_foundation::NSBundle;
     use permissions_core::{Capability, Custom, PhotoAccessLevel};

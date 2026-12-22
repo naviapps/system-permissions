@@ -23,7 +23,8 @@ impl<'a> From<&'a str> for Destination<'a> {
     }
 }
 
-/// Opens the admitted Settings destination for a permission. Call on the main thread.
+/// Opens the admitted Settings destination for a built-in permission. Call on the main thread.
+/// The host owns custom Settings destinations.
 pub fn open_settings(
     permission: &Descriptor,
     options: Option<&Options>,
@@ -43,6 +44,9 @@ fn open_admitted(
 ) -> Result<SettingsResult, Error> {
     match admit_settings(permission, Platform::Macos, options)? {
         SettingsAdmission::Complete { result } => Ok(result),
+        SettingsAdmission::Open { capability } if permission.custom.is_some() => {
+            Ok(SettingsResult::Unsupported { capability })
+        }
         SettingsAdmission::Open { capability } => capability
             .system_settings_url
             .as_deref()
@@ -104,5 +108,41 @@ mod tests {
                 Ok(PermissionResult::Supported { value: true })
             );
         }
+    }
+
+    #[test]
+    fn custom_settings_destinations_are_owned_by_the_host() {
+        use permissions_core::{Capability, Custom};
+
+        let capability = Capability {
+            supports_status_check: true,
+            supports_request: true,
+            system_settings_url: Some("example:settings".into()),
+            requires_relaunch: false,
+        };
+        let permission = Descriptor {
+            id: "host.custom".into(),
+            target_application: None,
+            custom: Some(Custom {
+                capability: capability.clone(),
+                usage_description_keys: Vec::new(),
+            }),
+        };
+        assert_eq!(
+            open_admitted(&permission, None, |_| panic!("custom Settings effect")),
+            Ok(SettingsResult::Unsupported { capability })
+        );
+        assert_eq!(
+            open_admitted(
+                &permission,
+                Some(&Options::Photos {
+                    photo_access_level: permissions_core::PhotoAccessLevel::AddOnly,
+                }),
+                |_| panic!("invalid Options effect"),
+            ),
+            Ok(SettingsResult::Failed {
+                error: OperationError::InvalidOptions,
+            })
+        );
     }
 }

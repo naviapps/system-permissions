@@ -60,12 +60,6 @@ pub fn access_async(
         complete(CANCELLED);
         return Ok(());
     }
-    if let Some(custom) = &permission.custom {
-        complete(PermissionResult::Unsupported {
-            capability: custom.capability.clone(),
-        });
-        return Ok(());
-    }
     match (permission.id.as_str(), request) {
         ("notifications", _) if can_use_notification_center() => {
             let Options::Notifications {

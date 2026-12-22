@@ -42,6 +42,7 @@ const PROCESS_NOT_FOUND: i32 = -600; // procNotFound in MacErrors.h.
 /// Screen Recording. Other requests and notifications use asynchronous framework
 /// callbacks. Keep Automation off the main thread.
 /// Omitted options use the platform defaults.
+/// Custom permissions report unsupported; the host owns their effects.
 /// Before requesting event posting, the host checks whether a grant exists and
 /// whether the request is still wanted.
 pub fn access(
@@ -61,6 +62,11 @@ fn access_admitted(
     options: Options,
     request: bool,
 ) -> Result<PermissionResult, Error> {
+    if let Some(custom) = &permission.custom {
+        return Ok(PermissionResult::Unsupported {
+            capability: custom.capability.clone(),
+        });
+    }
     let granted = match (permission.id.as_str(), request) {
         ("accessibility", false) => {
             // SAFETY: This query takes no arguments and has no thread affinity.
