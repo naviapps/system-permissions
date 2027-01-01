@@ -1,0 +1,111 @@
+[package]
+name = "system-permissions"
+version = "0.1.0"
+categories = ["os::macos-apis", "os::windows-apis"]
+edition = "2024"
+include = ["/src/**", "/tests/*.rs", "/examples/**", "/README.md", "/LICENSE"]
+keywords = ["permissions", "privacy", "tcc", "macos", "windows"]
+license = "MIT"
+publish = ["crates-io"]
+repository = "https://github.com/naviapps/system-permissions"
+rust-version = "1.85"
+description = "Check and request privacy permissions on macOS and Windows, and open the right settings page"
+
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
+targets = ["x86_64-pc-windows-msvc"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSPasteboard",
+  "NSWorkspace",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "AXUIElement",
+  "HIServices",
+] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "AVCaptureDevice",
+  "AVMediaFormat",
+  "block2",
+] }
+objc2-contacts = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CNContactStore",
+  "block2",
+] }
+objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CBCentralManager",
+  "CBManager",
+  "dispatch2",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CFDictionary",
+  "CFNumber",
+  "CFString",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CGEvent",
+  "CGWindow",
+] }
+objc2-core-location = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CLLocationManager",
+  "CLLocationManagerDelegate",
+] }
+objc2-core-services = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "AE",
+  "AEDataModel",
+  "AppleEvents",
+] }
+objc2-event-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "EKEventStore",
+  "EKTypes",
+  "block2",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSAppleEventDescriptor",
+  "NSBundle",
+  "NSDictionary",
+  "NSError",
+  "NSString",
+  "NSURL",
+  "objc2-core-services",
+] }
+objc2-photos = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "PHPhotoLibrary",
+  "block2",
+] }
+objc2-speech = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "SFSpeechRecognizer",
+  "block2",
+] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "UNNotificationSettings",
+  "UNUserNotificationCenter",
+  "block2",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = [
+  "Devices_Geolocation",
+  "Security_Authorization_AppCapabilityAccess",
+  "UI_Notifications",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }

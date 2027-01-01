@@ -1,0 +1,50 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27, windows-2025, ubuntu-26.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.9.0
+        with:
+          version: "2026.12.23"
+          cache: false
+          add_shims_to_path: false
+      - run: mise run check
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: tests\windows\check.ps1
+
+  minimum-rust:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # Keep in sync with rust-version in Cargo.toml.
+      - run: >-
+          rustup toolchain install 1.85 --profile minimal
+          --target aarch64-apple-darwin,x86_64-pc-windows-msvc
+      - run: >-
+          cargo +1.85 check --locked --all-targets
+          --target aarch64-apple-darwin
+          --target x86_64-pc-windows-msvc
+          --target x86_64-unknown-linux-gnu

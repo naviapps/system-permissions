@@ -1,0 +1,22 @@
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+dprint = "0.67.2"
+
+[tasks.check]
+description = "Check format, lint, tests and documentation"
+run = [
+  "dprint check",
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets --target aarch64-apple-darwin --target x86_64-pc-windows-msvc --target x86_64-unknown-linux-gnu -- -D warnings",
+  "cargo test --locked",
+  "cargo doc --locked --no-deps --target aarch64-apple-darwin --target x86_64-pc-windows-msvc",
+]
+env = { RUSTDOCFLAGS = "-D warnings" }
+
+[tasks.format]
+run = [
+  "dprint fmt",
+  "cargo fmt",
+]
